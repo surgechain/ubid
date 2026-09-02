@@ -43,6 +43,9 @@ const whyThisMatch = (item: ImportItem): string[] => {
     const ev = best?.evidence
     if (ev?.against) out.push(`Compared with "${ev.against}"`)
   }
+  if (item.matched_product?.product_title) {
+    out.push(`Attaches to "${item.matched_product.product_title}" on uBid`)
+  }
   if (typeof item.match_confidence === "number" && item.match_confidence > 0) {
     out.push(`Confidence ${(item.match_confidence * 100).toFixed(0)}%`)
   }
@@ -50,6 +53,15 @@ const whyThisMatch = (item: ImportItem): string[] => {
     out.push(`${item.candidate_ids!.length} possible matches found`)
   }
   return out
+}
+
+/** A two-word status must not wrap out of its own pill, so the pill is ours. */
+const PILL: Record<string, string> = {
+  green:  "inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 txt-compact-xsmall-plus bg-ui-tag-green-bg text-ui-tag-green-text",
+  orange: "inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 txt-compact-xsmall-plus bg-ui-tag-orange-bg text-ui-tag-orange-text",
+  blue:   "inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 txt-compact-xsmall-plus bg-ui-tag-blue-bg text-ui-tag-blue-text",
+  red:    "inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 txt-compact-xsmall-plus bg-ui-tag-red-bg text-ui-tag-red-text",
+  grey:   "inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 txt-compact-xsmall-plus bg-ui-tag-neutral-bg text-ui-tag-neutral-text",
 }
 
 const SOURCES = [
@@ -245,9 +257,16 @@ export const ImportProductsPage = () => {
                     <tr key={it.id} className="border-t align-top">
                       <Td>{it.row_number}</Td>
                       <Td>
-                        <div className="font-medium">{it.normalised?.title || "—"}</div>
-                        {it.normalised?.variant_title && (
-                          <div className="text-ui-fg-subtle">{it.normalised.variant_title}</div>
+                        <div className="font-medium">
+                          {it.normalised?.title || it.matched_product?.product_title || "—"}
+                        </div>
+                        {(it.normalised?.variant_title || it.matched_product?.variant_title) && (
+                          <div className="text-ui-fg-subtle">
+                            {it.normalised?.variant_title || it.matched_product?.variant_title}
+                          </div>
+                        )}
+                        {!it.normalised?.title && it.matched_product?.product_title && (
+                          <div className="text-ui-fg-muted">Name taken from the matched uBid product</div>
                         )}
                         <div className="text-ui-fg-subtle mt-1">{copy.blurb}</div>
                         {it.state === "invalid" && it.invalid_reasons?.length ? (
@@ -278,7 +297,7 @@ export const ImportProductsPage = () => {
                       </Td>
                       <Td>{peso(it.normalised?.price, it.normalised?.currency_code ?? "php")}</Td>
                       <Td>{it.normalised?.quantity ?? "—"}</Td>
-                      <Td><Badge size="2xsmall" color={copy.tone} className="whitespace-nowrap">{copy.label}</Badge></Td>
+                      <Td className="whitespace-nowrap"><span className={PILL[copy.tone]}>{copy.label}</span></Td>
                       <Td>
                         {it.state === "invalid" ? (
                           <Text size="small" className="text-ui-fg-subtle">Fix and re-upload</Text>

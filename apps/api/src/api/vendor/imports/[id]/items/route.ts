@@ -25,6 +25,24 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       ORDER BY row_number`,
     state ? { id, st: state } : { id }
   )
+  // A row can match a product whose name the seller's own file never carried
+  // (a bare SKU line, for instance). Accepting a match you cannot see is not a
+  // decision, so resolve the candidate's real uBid name for the review screen.
+  const variantIds = [...new Set(rows.flatMap((r: any) =>
+    [r.matched_variant_id, ...(r.candidate_ids ?? []).map((c: any) => c?.variant_id)].filter(Boolean)))]
+  const names: Record<string, { product_title: string; variant_title: string | null }> = {}
+  if (variantIds.length) {
+    const { rows: vs } = await knex.raw(
+      `SELECT v.id, p.title AS product_title, v.title AS variant_title
+         FROM product_variant v JOIN product p ON p.id = v.product_id
+        WHERE v.id = ANY(:ids) AND v.deleted_at IS NULL`, { ids: variantIds })
+    for (const v of vs) names[v.id] = { product_title: v.product_title, variant_title: v.variant_title }
+  }
+  for (const r of rows as any[]) {
+    const best = r.matched_variant_id ?? r.candidate_ids?.[0]?.variant_id ?? null
+    r.matched_product = best ? names[best] ?? null : null
+  }
+
   const { rows: summary } = await knex.raw(
     `SELECT state, count(*)::int AS n FROM ubid_import_item WHERE job_id=:id GROUP BY state`, { id })
   res.json({ items: rows, summary })

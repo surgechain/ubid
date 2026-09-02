@@ -32,6 +32,7 @@ export interface ImportItem {
   match_confidence: number | null
   match_method: string | null
   candidate_ids: Array<{ variant_id: string; product_id: string; score: number; method: string; evidence: any }> | null
+  matched_product?: { product_title: string; variant_title: string | null } | null
   match_evidence: any
   invalid_reasons: string[] | null
   decision: string | null
