@@ -10,17 +10,17 @@ import { CategoryIcon, type Motif } from "@/components/ubid/CategoryArt/Category
  * results page, and the section says so once at the top instead of stamping
  * "coming soon" ten times.
  */
-const DEPARTMENTS: { label: string; motif: Motif }[] = [
-  { label: "Grocery", motif: "grocery" },
-  { label: "Home", motif: "home" },
-  { label: "Patio & garden", motif: "garden" },
-  { label: "Fashion", motif: "fashion" },
-  { label: "Tech", motif: "electronics" },
-  { label: "Toys", motif: "toys" },
-  { label: "Health & wellness", motif: "health" },
-  { label: "Personal care", motif: "bags" },
-  { label: "Auto", motif: "auto" },
-  { label: "Beauty", motif: "beauty" },
+const DEPARTMENTS: { label: string; motif: Motif; handle: string }[] = [
+  { label: "Grocery & food", motif: "grocery", handle: "grocery-food" },
+  { label: "Home & living", motif: "furniture", handle: "home-living" },
+  { label: "Tools & DIY", motif: "tools", handle: "tools-home-improvement" },
+  { label: "Fashion", motif: "fashion", handle: "fashion" },
+  { label: "Electronics", motif: "electronics", handle: "electronics" },
+  { label: "Toys & games", motif: "toys", handle: "toys-games" },
+  { label: "Health & wellness", motif: "health", handle: "health-wellness" },
+  { label: "Baby & kids", motif: "baby", handle: "baby-kids" },
+  { label: "Auto & motorcycle", motif: "auto", handle: "auto-motorcycle" },
+  { label: "Beauty & care", motif: "beauty", handle: "beauty-personal-care" },
 ]
 
 export const CategoryGrid = () => (
@@ -31,7 +31,7 @@ export const CategoryGrid = () => (
           Get it all right here
         </h2>
         <p className="text-sm text-secondary">
-          No sellers in these departments yet &mdash;{" "}
+          Most of these have no sellers yet &mdash;{" "}
           <LocalizedClientLink href="/start-selling" className="font-semibold text-accent underline underline-offset-4">
             be the first
           </LocalizedClientLink>
@@ -42,7 +42,7 @@ export const CategoryGrid = () => (
         {DEPARTMENTS.map((d) => (
           <li key={d.label}>
             <LocalizedClientLink
-              href="/start-selling"
+              href={`/categories/${d.handle}`}
               className="group flex flex-col items-center gap-2 text-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
             >
               <CategoryIcon

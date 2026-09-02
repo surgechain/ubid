@@ -28,6 +28,8 @@ export type Motif =
   | "footwear"
   | "bags"
   | "compete"
+  | "sports"
+  | "baby"
 
 type Scheme = { field: string; wash: string; ink: string; pop: string }
 
@@ -49,9 +51,37 @@ const SCHEMES: Record<Motif, Scheme> = {
   footwear:    { field: "--accent-25",  wash: "--accent-100", ink: "--brand-900",  pop: "--accent-400" },
   bags:        { field: "--brand-50",   wash: "--brand-100",  ink: "--brand-900",  pop: "--accent-400" },
   compete:     { field: "--brand-100",  wash: "--brand-200",  ink: "--brand-900",  pop: "--accent-400" },
+  sports:      { field: "--brand-50",   wash: "--brand-100",  ink: "--brand-900",  pop: "--accent-400" },
+  baby:        { field: "--accent-25",  wash: "--accent-100", ink: "--brand-900",  pop: "--brand-500" },
 }
 
 const v = (token: string) => `rgb(var(${token}))`
+
+/** uBid's canonical departments and the motif each one is drawn with. */
+export const DEPARTMENT_MOTIF: Record<string, Motif> = {
+  electronics: "electronics",
+  "home-living": "furniture",
+  fashion: "fashion",
+  "beauty-personal-care": "beauty",
+  "toys-games": "toys",
+  "grocery-food": "grocery",
+  "auto-motorcycle": "auto",
+  "sports-outdoors": "sports",
+  "jewelry-watches": "jewelry",
+  "tools-home-improvement": "tools",
+  "health-wellness": "health",
+  "baby-kids": "baby",
+  "pet-supplies": "pet",
+  // second level, so a child department page is drawn too
+  "phones-tablets": "electronics",
+  computers: "electronics",
+  appliances: "home",
+  "mens-fashion": "fashion",
+  "womens-fashion": "fashion",
+  shoes: "footwear",
+  bags: "bags",
+  accessories: "bags",
+}
 
 /**
  * Each motif draws inside a 120x120 box. Shapes are deliberately few and large
@@ -177,6 +207,21 @@ const SHAPES: Record<Motif, (s: Scheme) => JSX.Element> = {
       <path d="M28 46 L92 46 L98 100 L22 100 Z" fill={v(s.ink)} />
       <path d="M46 46 V34 a14 14 0 0 1 28 0 V46" fill="none" stroke={v(s.pop)} strokeWidth="7" />
       <rect x="50" y="62" width="20" height="14" rx="4" fill={v(s.pop)} />
+    </>
+  ),
+  sports: (s) => (
+    <>
+      <circle cx="60" cy="62" r="34" fill={v(s.ink)} />
+      <path d="M60 34 L78 47 L71 68 L49 68 L42 47 Z" fill={v(s.pop)} />
+      <path d="M26 96 h68 a6 6 0 0 1 0 12 H26 a6 6 0 0 1 0 -12Z" fill={v(s.ink)} />
+    </>
+  ),
+  baby: (s) => (
+    <>
+      <rect x="46" y="18" width="28" height="16" rx="6" fill={v(s.pop)} />
+      <path d="M42 34 h36 l-5 52 a14 14 0 0 1 -26 0Z" fill={v(s.ink)} />
+      <rect x="46" y="52" width="28" height="7" rx="3" fill={v(s.field)} />
+      <circle cx="30" cy="86" r="14" fill={v(s.pop)} />
     </>
   ),
   /** Two price tags, one lower — the marketplace's own proposition. */

@@ -6,6 +6,9 @@ import type { Metadata } from "next"
 import { Breadcrumbs } from "@/components/atoms"
 import { SearchProductsListing, ProductListing } from "@/components/sections"
 import { notFound } from "next/navigation"
+
+import { DEPARTMENT_MOTIF } from "@/components/ubid/CategoryArt/CategoryArt"
+import { EmptyDepartment } from "@/components/ubid/EmptyDepartment/EmptyDepartment"
 import isBot from "@/lib/helpers/isBot"
 import { headers } from "next/headers"
 import Script from "next/script"
@@ -156,13 +159,27 @@ async function Category({
 
       <h1 className="heading-xl uppercase">{category.name}</h1>
 
-      <Suspense fallback={<div data-testid="category-page-loading"><ProductListingSkeleton /></div>}>
-        {bot ? (
-          <ProductListing category_id={categoryIds} showSidebar locale={locale} />
-        ) : (
-          <SearchProductsListing category_id={categoryIds} locale={locale} />
-        )}
-      </Suspense>
+      {/* A department with nothing in it is a real state, not an error: the
+          taxonomy exists ahead of the inventory. Say so rather than showing a
+          bare "No results" over a filter sidebar. */}
+      {jsonLdProducts.length === 0 ? (
+        <EmptyDepartment
+          name={category.name}
+          motif={DEPARTMENT_MOTIF[categoryHandle]}
+          children={(category.category_children ?? []).map((c: { name: string; handle: string }) => ({
+            name: c.name,
+            handle: c.handle,
+          }))}
+        />
+      ) : (
+        <Suspense fallback={<div data-testid="category-page-loading"><ProductListingSkeleton /></div>}>
+          {bot ? (
+            <ProductListing category_id={categoryIds} showSidebar locale={locale} />
+          ) : (
+            <SearchProductsListing category_id={categoryIds} locale={locale} />
+          )}
+        </Suspense>
+      )}
     </main>
   )
 }
