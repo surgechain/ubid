@@ -6,6 +6,7 @@ import {
   useCommitImport,
   useCreateImport,
   useDecideItem,
+  useImportCategories,
   useImportItems,
 } from "../../hooks/api/imports"
 
@@ -77,6 +78,10 @@ export const ImportProductsPage = () => {
   const [jobId, setJobId] = useState<string | undefined>()
   const [result, setResult] = useState<any>(null)
   const [openWhy, setOpenWhy] = useState<Record<string, boolean>>({})
+  const [chosenCategory, setChosenCategory] = useState<Record<string, string>>({})
+  const { data: categoryData } = useImportCategories()
+  const categories: { id: string; name: string; parent_category_id: string | null }[] =
+    (categoryData as any)?.product_categories ?? []
   const fileRef = useRef<HTMLInputElement>(null)
 
   const create = useCreateImport()
@@ -106,7 +111,10 @@ export const ImportProductsPage = () => {
 
   const onDecide = async (item: ImportItem, decision: string, variantId?: string) => {
     try {
-      await decide.mutateAsync({ itemId: item.id, decision, variantId })
+      // A department chosen in the row travels with the decision: that is what
+      // authorises the commit to file a new product somewhere real.
+      const categoryId = chosenCategory[item.id] || undefined
+      await decide.mutateAsync({ itemId: item.id, decision, variantId, categoryId })
     } catch (e: any) {
       toast.error(e?.message ?? "That change didn't save")
     }
@@ -123,6 +131,11 @@ export const ImportProductsPage = () => {
   }
 
   const acceptable = items.filter((i) => ["ready", "ambiguous", "new_product"].includes(i.state))
+  /** A row that would create a product cannot be imported without a department. */
+  const needsDepartment = (i: ImportItem) =>
+    i.category_state !== "not_required" && i.category_state !== "mapped" &&
+    !i.decided_category_id && !chosenCategory[i.id] &&
+    !["invalid", "committed", "skipped"].includes(i.state)
   const accepted = items.filter((i) => i.decision === "accept").length
 
   // ---------- landing ----------
@@ -245,7 +258,7 @@ export const ImportProductsPage = () => {
             <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="bg-ui-bg-subtle">
                 <tr>
-                  <Th>Row</Th><Th>Product</Th><Th>SKU / barcode</Th><Th>Price</Th>
+                  <Th>Row</Th><Th>Product</Th><Th>Department</Th><Th>SKU / barcode</Th><Th>Price</Th>
                   <Th>Stock</Th><Th>Status</Th><Th>Action</Th>
                 </tr>
               </thead>
@@ -288,6 +301,41 @@ export const ImportProductsPage = () => {
                                 {reasons.map((r) => <li key={r}>{r}</li>)}
                               </ul>
                             )}
+                          </div>
+                        )}
+                      </Td>
+                      <Td>
+                        {/* A row that resolves to a product already on uBid keeps that
+                            product's department; only a row that would create one has a
+                            department to choose. */}
+                        {it.category_state === "not_required" ? (
+                          <Text size="small" className="text-ui-fg-muted">Keeps its uBid department</Text>
+                        ) : it.category_state === "mapped" ? (
+                          <div>
+                            <div className="text-ui-fg-base">{it.category_name ?? "—"}</div>
+                            {it.category_external ? (
+                              <div className="text-ui-fg-subtle">from &ldquo;{it.category_external}&rdquo;</div>
+                            ) : null}
+                          </div>
+                        ) : ["invalid", "committed", "skipped"].includes(it.state) ? (
+                          <Text size="small" className="text-ui-fg-muted">—</Text>
+                        ) : (
+                          <div>
+                            <select
+                              className="bg-ui-bg-field border-ui-border-base w-[190px] rounded-md border px-2 py-1 text-sm"
+                              value={chosenCategory[it.id] ?? it.decided_category_id ?? it.proposed_category_id ?? ""}
+                              onChange={(e) => setChosenCategory((c) => ({ ...c, [it.id]: e.target.value }))}
+                            >
+                              <option value="">Choose a department…</option>
+                              {categories.map((c) => (
+                                <option key={c.id} value={c.id}>{c.name}</option>
+                              ))}
+                            </select>
+                            <div className="text-ui-fg-subtle mt-1">
+                              {it.category_external
+                                ? `Your file says “${it.category_external}”`
+                                : "Your file gave no category"}
+                            </div>
                           </div>
                         )}
                       </Td>

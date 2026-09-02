@@ -1,5 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { rememberCategory } from "../../../../../../lib/ubid-import/category"
 import { event } from "../../../../../../lib/ubid-import/repo"
 import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
 
@@ -13,7 +14,7 @@ import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   const sellerId = sellerIdFrom(req)
   const { id, itemId } = req.params
-  const { decision, variant_id } = (req.body as any) || {}
+  const { decision, variant_id, category_id } = (req.body as any) || {}
   if (!["accept", "reject", "relink"].includes(decision)) {
     return res.status(400).json({ message: "decision must be accept, reject or relink" })
   }
@@ -34,20 +35,49 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(400).json({ message: "relink requires variant_id" })
   }
 
+  // A category may only be set to something that already exists in uBid's tree.
+  // An import can never create a department — ADR-003 — so an unknown id is a
+  // rejection, not an invitation to invent one.
+  let decidedCategory: string | null = item.decided_category_id ?? null
+  if (category_id) {
+    const { rows: cat } = await knex.raw(
+      `SELECT id FROM product_category
+        WHERE id = :c AND deleted_at IS NULL AND is_active = true AND is_internal = false`,
+      { c: category_id }
+    )
+    if (!cat.length) {
+      return res.status(400).json({ message: "Unknown uBid category" })
+    }
+    decidedCategory = category_id
+  }
+
   const nextState = decision === "reject" ? "rejected" : item.state
   await knex.raw(
     `UPDATE ubid_import_item
         SET decision=:d, decided_variant_id=:v, decided_by=:by, decided_at=now(),
-            state=:st, updated_at=now()
+            state=:st, decided_category_id=:dc,
+            category_state=CASE WHEN :dc::text IS NOT NULL THEN 'mapped' ELSE category_state END,
+            updated_at=now()
       WHERE id=:id`,
     {
       d: decision,
       v: decision === "relink" ? variant_id : (item.decided_variant_id ?? null),
       by: (req as any).auth_context?.actor_id ?? null,
-      st: nextState, id: itemId,
+      st: nextState, dc: decidedCategory, id: itemId,
     }
   )
+
+  // Remember it for this seller only, so their next import of the same source
+  // category resolves without asking again — and nobody else's does.
+  if (category_id && item.category_external) {
+    await rememberCategory(knex, {
+      sourceKind: "csv", sellerId, external: item.category_external,
+      categoryId: category_id,
+      decidedBy: (req as any).auth_context?.actor_id ?? null,
+    })
+  }
   await event(knex, id, sellerId, "import.item.decided",
-    { decision, variant_id: variant_id ?? null, from_state: item.state, to_state: nextState }, itemId)
-  res.json({ item: { id: itemId, decision, state: nextState } })
+    { decision, variant_id: variant_id ?? null, category_id: decidedCategory,
+      from_state: item.state, to_state: nextState }, itemId)
+  res.json({ item: { id: itemId, decision, state: nextState, category_id: decidedCategory } })
 }

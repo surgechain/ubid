@@ -33,6 +33,13 @@ export interface ImportItem {
   match_method: string | null
   candidate_ids: Array<{ variant_id: string; product_id: string; score: number; method: string; evidence: any }> | null
   matched_product?: { product_title: string; variant_title: string | null } | null
+  category_state?: "mapped" | "needs_review" | "unmapped" | "not_required" | null
+  category_name?: string | null
+  category_external?: string | null
+  category_confidence?: number | null
+  category_method?: string | null
+  proposed_category_id?: string | null
+  decided_category_id?: string | null
   match_evidence: any
   invalid_reasons: string[] | null
   decision: string | null
@@ -72,10 +79,11 @@ export const useCreateImport = () =>
 
 export const useDecideItem = (jobId: string) =>
   useMutation({
-    mutationFn: ({ itemId, decision, variantId }: { itemId: string; decision: string; variantId?: string }) =>
+    mutationFn: ({ itemId, decision, variantId, categoryId }:
+      { itemId: string; decision: string; variantId?: string; categoryId?: string }) =>
       fetchQuery(`/vendor/imports/${jobId}/items/${itemId}`, {
         method: "POST",
-        body: { decision, variant_id: variantId },
+        body: { decision, variant_id: variantId, category_id: categoryId },
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ubid-import-items", jobId] }),
   })
@@ -84,4 +92,16 @@ export const useCommitImport = (jobId: string) =>
   useMutation({
     mutationFn: () => fetchQuery(`/vendor/imports/${jobId}/commit`, { method: "POST" }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ubid-import-items", jobId] }),
+  })
+
+
+/** uBid's own department tree — the only categories an import may file into. */
+export const useImportCategories = () =>
+  useQuery({
+    queryKey: ["ubid-import-categories"],
+    queryFn: async () =>
+      fetchQuery("/vendor/product-categories?limit=200&fields=id,name,handle,parent_category_id", {
+        method: "GET",
+      }),
+    staleTime: 5 * 60 * 1000,
   })

@@ -1,17 +1,17 @@
 external_id,sku,gtin,brand,title,variant,price,quantity,currency,category
-MT-001,A-SKU-001,,Cottonwood,Meridian Twin-Strap Sandal,EU 40,7999,25,php,
-MT-002,A-SKU-002,,Cloudpeak,Meridian Twin-Strap Sandal,EU 41,10499,12,php,
-TS-A,TS-SKU-A,4800000123459,uBidTest,uBid Test Compete Lamp 2200K,Default,8848,10,php,
-SK-001,OFFER-PSCV-MERIDIANTWINSTRAPBUCKLESANDAL-EU40-1,,Cottonwood,,,6250,8,php,
-NEW-001,A-NEW-001,,Aurora,Aurora Field Backpack 30L,Charcoal,3499,15,php,
-NEW-002,A-NEW-002,,Aurora,Aurora Trail Bottle 1L,Steel,899,40,php,
-NEW-003,A-NEW-003,,Northwind,Northwind Packable Rain Shell,M,2750,6,php,
-NEW-004,A-NEW-004,,Aurora,Aurora Field Backpack 30L,Olive,3499,9,php,
-AMB-001,A-AMB-001,,,Meridian Twin-Strap Sandal,,5000,5,php,
-BAD-001,,,,No SKU At All,,1200,3,php,
-BAD-002,A-BAD-002,,,Missing Price Row,,,7,php,
-BAD-003,A-BAD-003,,,Missing Quantity Row,,1500,,php,
-BAD-004,A-BAD-004,1234567890123,,Bad Check Digit,,999,4,php,
-BAD-005,A-BAD-005,,,Negative Price,,-50,4,php,
-BAD-006,A-BAD-006,,,Wrong Currency,,1000,4,usd,
-MT-001,A-SKU-001,,Cottonwood,Meridian Twin-Strap Sandal,EU 40,7999,25,php,
+MT-001,A-SKU-001,,Cottonwood,Meridian Twin-Strap Sandal,EU 40,7999,25,php,Sandals
+MT-002,A-SKU-002,,Cloudpeak,Meridian Twin-Strap Sandal,EU 41,10499,12,php,Sandals
+TS-A,TS-SKU-A,4800000123459,uBidTest,uBid Test Compete Lamp 2200K,Default,8848,10,php,Home & Living
+SK-001,OFFER-PSCV-MERIDIANTWINSTRAPBUCKLESANDAL-EU40-1,,Cottonwood,,,6250,8,php,Sandals
+NEW-001,A-NEW-001,,Aurora,Aurora Field Backpack 30L,Charcoal,3499,15,php,Bags
+NEW-002,A-NEW-002,,Aurora,Aurora Trail Bottle 1L,Steel,899,40,php,Sports & Outdoors
+NEW-003,A-NEW-003,,Northwind,Northwind Packable Rain Shell,M,2750,6,php,Fashion
+NEW-004,A-NEW-004,,Aurora,Aurora Field Backpack 30L,Olive,3499,9,php,Bags
+AMB-001,A-AMB-001,,,Meridian Twin-Strap Sandal,,5000,5,php,Sandals
+BAD-001,,,,No SKU At All,,1200,3,php,Toys & Games
+BAD-002,A-BAD-002,,,Missing Price Row,,,7,php,Toys & Games
+BAD-003,A-BAD-003,,,Missing Quantity Row,,1500,,php,Toys & Games
+BAD-004,A-BAD-004,1234567890123,,Bad Check Digit,,999,4,php,Toys & Games
+BAD-005,A-BAD-005,,,Negative Price,,-50,4,php,Toys & Games
+BAD-006,A-BAD-006,,,Wrong Currency,,1000,4,usd,Toys & Games
+MT-001,A-SKU-001,,Cottonwood,Meridian Twin-Strap Sandal,EU 40,7999,25,php,Sandals

@@ -19,7 +19,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const { rows } = await knex.raw(
     `SELECT id, row_number, state, sku, gtin, normalised, match_state, match_confidence,
             match_method, candidate_ids, match_evidence, invalid_reasons, decision,
-            matched_variant_id, decided_variant_id, offer_id, created_product_id, commit_error
+            matched_variant_id, decided_variant_id, offer_id, created_product_id, commit_error,
+            category_state, category_external, proposed_category_id, category_confidence,
+            category_method, category_evidence, decided_category_id
        FROM ubid_import_item
       WHERE job_id=:id ${state ? "AND state=:st" : ""}
       ORDER BY row_number`,
@@ -41,6 +43,21 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   for (const r of rows as any[]) {
     const best = r.matched_variant_id ?? r.candidate_ids?.[0]?.variant_id ?? null
     r.matched_product = best ? names[best] ?? null : null
+  }
+
+  // Name the categories the rows point at: a seller confirming a department
+  // needs to read "Toys & Games", not an id.
+  const catIds = [...new Set(rows.flatMap((r: any) =>
+    [r.decided_category_id, r.proposed_category_id].filter(Boolean)))]
+  const catNames: Record<string, string> = {}
+  if (catIds.length) {
+    const { rows: cs } = await knex.raw(
+      `SELECT id, name FROM product_category WHERE id = ANY(:ids)`, { ids: catIds })
+    for (const c of cs) catNames[c.id] = c.name
+  }
+  for (const r of rows as any[]) {
+    const chosen = r.decided_category_id ?? r.proposed_category_id
+    r.category_name = chosen ? catNames[chosen] ?? null : null
   }
 
   const { rows: summary } = await knex.raw(

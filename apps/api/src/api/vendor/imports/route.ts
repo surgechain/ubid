@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
+import { resolveCategory, type CategoryResolution } from "../../../lib/ubid-import/category"
 import { contentHash, normalise, parseCsv, validate } from "../../../lib/ubid-import/csv"
 import { match } from "../../../lib/ubid-import/matcher"
 import { event, id, jobCounts, makeDeps } from "../../../lib/ubid-import/repo"
@@ -49,6 +50,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     const itemId = id("uiitem")
 
     let state = "pending"
+    let cat: CategoryResolution | null = null
     let matchState: string | null = null
     let confidence: number | null = null
     let method: string | null = null
@@ -87,12 +89,24 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       }
     }
 
+    // A row that resolves to a canonical product uses that product's category:
+    // a source's own taxonomy never reclassifies something already on uBid.
+    // Only a row that could create a product needs a category of its own.
+    if (state === "new_product" || state === "ambiguous") {
+      cat = await resolveCategory(knex, {
+        sourceKind: "csv", sellerId, external: n.category,
+      })
+    }
+
     await knex.raw(
       `INSERT INTO ubid_import_item
         (id, job_id, seller_id, row_number, external_id, content_hash, raw, normalised,
          gtin, sku, brand, state, invalid_reasons, match_state, match_confidence,
-         match_method, candidate_ids, match_evidence, matched_variant_id)
-       VALUES (:id,:job,:s,:rn,:ext,:h,:raw,:n,:g,:sku,:b,:st,:inv,:ms,:mc,:mm,:cand,:ev,:mv)`,
+         match_method, candidate_ids, match_evidence, matched_variant_id,
+         category_state, category_external, proposed_category_id, category_confidence,
+         category_method, category_evidence)
+       VALUES (:id,:job,:s,:rn,:ext,:h,:raw,:n,:g,:sku,:b,:st,:inv,:ms,:mc,:mm,:cand,:ev,:mv,
+               :cst,:cext,:cid,:cconf,:cmeth,:cev)`,
       {
         id: itemId, job: jobId, s: sellerId, rn: i + 1, ext: n.external_id, h: hash,
         raw: JSON.stringify(raw), n: JSON.stringify(n), g: n.gtin, sku: n.sku, b: n.brand,
@@ -100,7 +114,19 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         ms: matchState, mc: confidence, mm: method,
         cand: candidates ? JSON.stringify(candidates) : null,
         ev: evidence ? JSON.stringify(evidence) : null,
-        mv: candidates?.[0]?.variant_id ?? null,
+        // Only a row the matcher actually proposes a match for carries one.
+        // A PROPOSED_NEW row can still have weak candidates, and storing the
+        // best of them here made commit attach a "new product" row to a
+        // product the matcher had already rejected.
+        mv: matchState === "PROPOSED_MATCH" || matchState === "AMBIGUOUS"
+          ? candidates?.[0]?.variant_id ?? null
+          : null,
+        cst: cat ? cat.state : "not_required",
+        cext: n.category ?? null,
+        cid: cat?.category_id ?? null,
+        cconf: cat?.confidence ?? null,
+        cmeth: cat?.method ?? null,
+        cev: cat ? JSON.stringify(cat.evidence) : null,
       }
     )
     await event(knex, jobId, sellerId, "import.item.matched",

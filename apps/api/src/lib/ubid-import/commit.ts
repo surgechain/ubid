@@ -19,6 +19,16 @@ import { event, jobCounts } from "./repo"
  * 3. New products are `proposed`, never published. Storefront visibility is
  *    gated on product status, so the offer can exist immediately and simply is
  *    not sellable until an admin approves the product.
+ *
+ * 4. A new product is created under a uBid category or it is not created at
+ *    all. The importer used to parse the source category and drop it, so every
+ *    imported product landed outside the browse taxonomy — invisible to every
+ *    department page while still being sellable by direct link. A product with
+ *    nowhere to live is not an acceptable import result (ADR-003).
+ *
+ * An existing canonical product is never reclassified. If a row matches
+ * something already on uBid, that product keeps the category uBid gave it, no
+ * matter what the exporting merchant calls it.
  */
 
 const resolveShippingProfile = async (knex: any, sellerId: string): Promise<string> => {
@@ -69,7 +79,13 @@ export const commitJob = async (scope: any, knex: any, jobId: string, sellerId: 
   // ---- pass 1: items that already resolve to a canonical variant ----
   const needProduct: any[] = []
   for (const it of items) {
-    const v = it.decided_variant_id || it.matched_variant_id
+    // A variant the seller chose is always honoured. A variant the MATCHER
+    // proposed counts only where the matcher actually proposed one: a row it
+    // classified as a new product must create a product, even if a weak
+    // candidate was recorded alongside. Trusting that candidate silently
+    // attached new listings to unrelated products.
+    const proposed = ["ready", "ambiguous"].includes(it.state) ? it.matched_variant_id : null
+    const v = it.decided_variant_id || proposed
     if (v) variantFor.set(it.id, v)
     else needProduct.push(it)
   }
@@ -92,11 +108,29 @@ export const commitJob = async (scope: any, knex: any, jobId: string, sellerId: 
       let productId: string | null = existing.rows[0]?.id ?? null
 
       if (!productId) {
+        // Every row in this group must agree on where the product belongs, and
+        // one of them must actually have a category. A high-confidence mapping
+        // stands on its own; anything weaker had to be confirmed by the seller
+        // in review, which is what decided_category_id records.
+        const categoryId = rows
+          .map((r: any) =>
+            r.decided_category_id ||
+            (r.category_state === "mapped" ? r.proposed_category_id : null))
+          .find((c: string | null) => !!c) ?? null
+
+        if (!categoryId) {
+          for (const it of rows) {
+            await fail(it, "no uBid category chosen for this product — pick a department in review before importing")
+          }
+          continue
+        }
+
         const { result } = await createProductsWorkflow(scope).run({
           input: {
             products: [{
               title: rows[0].normalised.title || rows[0].normalised.sku,
               status: ProductStatus.PROPOSED,
+              categories: [{ id: categoryId }],
               variants: rows.map((r: any) => ({
                 title: r.normalised.variant_title || "Default",
                 sku: r.normalised.sku,
@@ -109,7 +143,8 @@ export const commitJob = async (scope: any, knex: any, jobId: string, sellerId: 
         productId = (result as any[])[0]?.id
         results.products++
         await event(knex, jobId, sellerId, "import.product.proposed",
-          { product_id: productId, title: rows[0].normalised.title, variants: rows.length })
+          { product_id: productId, title: rows[0].normalised.title, variants: rows.length,
+            category_id: categoryId })
       }
       if (!productId) throw new Error("product creation returned no id")
 
