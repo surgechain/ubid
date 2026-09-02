@@ -42,18 +42,18 @@ function groupItemsBySeller(cart: HttpTypes.StoreCart) {
       }
       groupedBySeller[seller.id].items.push(item)
     } else {
-      if (!groupedBySeller["fleek"]) {
-        groupedBySeller["fleek"] = {
+      if (!groupedBySeller["ubid"]) {
+        groupedBySeller["ubid"] = {
           seller: {
-            name: "Fleek",
-            id: "fleek",
+            name: "UBID",
+            id: "ubid",
             photo: "/Logo.svg",
             created_at: new Date(),
           },
           items: [],
         }
       }
-      groupedBySeller["fleek"].items.push(item)
+      groupedBySeller["ubid"].items.push(item)
     }
   })
 

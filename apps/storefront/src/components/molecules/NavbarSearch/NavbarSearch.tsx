@@ -9,9 +9,10 @@ import clsx from "clsx"
 
 interface Props {
   className?: string
+  placeholder?: string
 }
 
-export const NavbarSearch = ({ className }: Props) => {
+export const NavbarSearch = ({ className, placeholder = "Search product" }: Props) => {
   const searchParams = useSearchParams()
 
   const [search, setSearch] = useState(searchParams.get("query") || "")
@@ -35,7 +36,7 @@ export const NavbarSearch = ({ className }: Props) => {
         icon={<SearchIcon />}
         onIconClick={handleSearch}
         iconAriaLabel="Search"
-        placeholder="Search product"
+        placeholder={placeholder}
         value={search}
         changeValue={setSearch}
         type="search"

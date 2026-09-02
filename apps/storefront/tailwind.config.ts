@@ -11,6 +11,11 @@ export default {
   theme: {
     extend: {
       backgroundColor: {
+        "ubid-shell": "rgba(var(--bg-shell))",
+        accent: {
+          DEFAULT: "rgba(var(--bg-accent-primary))",
+          secondary: "rgba(var(--bg-accent-secondary))",
+        },
         primary: "rgba(var(--bg-primary))",
         secondary: "rgba(var(--bg-secondary))",
         tertiary: "rgba(var(--bg-tertiary))",
@@ -70,6 +75,10 @@ export default {
         },
       },
       colors: {
+        "on-shell": "rgba(var(--content-on-shell))",
+        "on-shell-muted": "rgba(var(--content-on-shell-muted))",
+        accent: "rgba(var(--content-accent-primary))",
+        "accent-on": "rgba(var(--content-accent-on-primary))",
         primary: "rgba(var(--content-primary))",
         secondary: "rgba(var(--content-secondary))",
         tertiary: "rgba(var(--content-tertiary))",
@@ -107,6 +116,8 @@ export default {
         },
       },
       borderColor: {
+        accent: "rgba(var(--border-accent))",
+        shell: "rgba(var(--border-shell))",
         DEFAULT: "rgba(var(--border-primary))",
         primary: "rgba(var(--border-primary))",
         secondary: "rgba(var(--border-secondary))",

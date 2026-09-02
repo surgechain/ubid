@@ -44,3 +44,7 @@ packages/modules/*
 
 # Local spec tracker (not versioned)
 docs/specs/
+
+# uBid: deployment secrets and local backups must never be committed
+apps/api/.env.production
+*.orig

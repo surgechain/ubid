@@ -186,10 +186,13 @@ export const ProductDetailsHeader = ({
         <Button
           variant="tonal"
           onClick={() => setIsCompareOpen(true)}
-          className="w-full uppercase mb-4"
+          /* Orange marks marketplace-specific actions — comparing competing
+             sellers is uBid's differentiator, not a generic secondary button.
+             Blue stays with Add to cart so the hierarchy reads at a glance. */
+          className="w-full uppercase mb-4 border border-accent bg-accent-secondary text-accent hover:bg-accent hover:text-accent-on"
           data-testid="compare-offers-button"
         >
-          {`Compare other ${otherOffersCount} offers`}
+          {`Compare ${otherOffersCount + 1} sellers`}
         </Button>
       )}
       {isCompareOpen && (

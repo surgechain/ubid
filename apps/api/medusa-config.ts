@@ -25,17 +25,15 @@ module.exports = withMercur({
     {
       resolve: '@mercurjs/core/modules/admin-ui',
       options: {
-        appDir: '',
-        path: '/dashboard',
-        disable: true
+        appDir: process.env.MERCUR_ADMIN_APP_DIR || '',
+        path: '/dashboard'
       }
     },
     {
       resolve: '@mercurjs/core/modules/vendor-ui',
       options: {
-        appDir: '',
-        path: '/seller',
-        disable: true
+        appDir: process.env.MERCUR_VENDOR_APP_DIR || '',
+        path: '/seller'
       }
     },
     {

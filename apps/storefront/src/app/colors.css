@@ -15,18 +15,38 @@
     --neutral-1000: 9, 9, 9;
 
     /* Brand colors are used across all interactive elements such as buttons, links, inputs, etc. This color can define the overall feel and can elicit emotion. */
-    --brand-25: 247, 247, 247;
-    --brand-50: 238, 238, 238;
-    --brand-100: 226, 226, 226;
-    --brand-200: 198, 198, 198;
-    --brand-300: 163, 163, 163;
-    --brand-400: 115, 115, 115;
-    --brand-500: 82, 82, 82;
-    --brand-600: 64, 64, 64;
-    --brand-700: 27, 27, 27;
-    --brand-800: 22, 22, 22;
-    --brand-900: 9, 9, 9;
+    --brand-25: 240, 247, 255;
+    --brand-50: 222, 237, 255;
+    --brand-100: 188, 218, 255;
+    --brand-200: 138, 192, 255;
+    --brand-300: 82, 163, 255;
+    --brand-400: 26, 135, 255;
+    --brand-500: 0, 113, 245;
+    --brand-600: 0, 92, 209;
+    --brand-700: 0, 73, 168;
+    --brand-800: 1, 58, 130;
+    --brand-900: 1, 18, 74;
     
+
+    /* Chrome blue — the header/nav band. Brighter than brand-900 so the shell
+       reads retail rather than corporate. */
+    --shell-blue: 12, 90, 199;
+    --shell-blue-border: 74, 141, 226;
+
+    /* uBid accent — reserved for bidding, offers and negotiation surfaces.
+       Deliberately scarce: it marks where a buyer names a price, nothing else. */
+    --accent-25: 255, 247, 238;
+    --accent-50: 255, 235, 213;
+    --accent-100: 255, 214, 171;
+    --accent-200: 255, 188, 120;
+    --accent-300: 255, 160, 71;
+    --accent-400: 254, 130, 4;
+    --accent-500: 229, 114, 0;
+    --accent-600: 194, 95, 0;
+    --accent-700: 156, 76, 0;
+    --accent-800: 122, 59, 0;
+    --accent-900: 74, 36, 0;
+
     /* Red colors are used across error states and in "destructive" actions. */
     --red-25: 254, 243, 242;
     --red-50: 254, 228, 226;
@@ -92,8 +112,8 @@
     --bg-component-secondary-hover: var(--neutral-50);
     --bg-component-secondary-pressed: var(--neutral-100);
 
-    --bg-action-primary: var(--brand-900);
-    --bg-action-primary-hover: var(--brand-800);
+    --bg-action-primary: var(--brand-500);
+    --bg-action-primary-hover: var(--brand-600);
     --bg-action-primary-pressed: var(--brand-700);
     --bg-action-secondary: rgba(var(--neutral-1000), 0.05);
     --bg-action-secondary-hover: rgba(var(--neutral-1000), 0.1);
@@ -125,14 +145,14 @@
 
     --bg-disabled: var(--neutral-200);
 
-    --content-primary: var(--neutral-1000);
+    --content-primary: var(--brand-900);
     --content-secondary: var(--neutral-500);
     --content-tertiary: var(--neutral-0);
 
-    --content-action-primary: var(--brand-900);
-    --content-action-primary-hover: var(--brand-800);
+    --content-action-primary: var(--brand-600);
+    --content-action-primary-hover: var(--brand-700);
     --content-action-primary-pressed: var(--brand-700);
-    --content-action-on-primary: var(--brand-25);
+    --content-action-on-primary: var(--neutral-0);
     --content-action-on-secondary: var(--neutral-1000);
     --content-action-on-tertiary: var(--neutral-0);
 
@@ -152,7 +172,7 @@
 
     --border-primary: var(--neutral-50);
     --border-secondary: var(--neutral-800);
-    --border-action: var(--brand-900);
+    --border-action: var(--brand-500);
     --border-negative-primary: var(--red-700);
     --border-negative-secondary: var(--red-200);
     --border-positive-primary: var(--green-800);
@@ -160,4 +180,73 @@
     --border-warning-primary: var(--yellow-800);
     --border-warning-secondary: var(--yellow-50);
     --border-disabled: var(--neutral-400);
+
+    /* uBid semantic additions */
+    --bg-accent-primary: var(--accent-400);
+    --bg-accent-secondary: var(--accent-50);
+    --content-accent-primary: var(--accent-600);
+    --content-accent-on-primary: var(--brand-900);
+    --border-accent: var(--accent-300);
+
+    --bg-shell: var(--brand-500);          /* header / marketplace chrome */
+    --content-on-shell: var(--neutral-0);
+    --content-on-shell-muted: var(--brand-100);
+    --border-shell: var(--brand-400);
+}
+
+/* ---------------------------------------------------------------------------
+   Dark theme tokens. Inert until something adds `class="dark"` to <html>.
+   Kept token-level so enabling dark mode never means touching a component.
+   --------------------------------------------------------------------------- */
+.dark {
+    --bg-primary: var(--neutral-1000);
+    --bg-secondary: var(--neutral-900);
+    --bg-tertiary: var(--neutral-0);
+
+    --bg-component-primary: var(--neutral-900);
+    --bg-component-primary-hover: var(--neutral-800);
+    --bg-component-primary-pressed: var(--neutral-700);
+    --bg-component-secondary: var(--neutral-800);
+    --bg-component-secondary-hover: var(--neutral-700);
+    --bg-component-secondary-pressed: var(--neutral-600);
+
+    --bg-action-primary: var(--brand-400);
+    --bg-action-primary-hover: var(--brand-300);
+    --bg-action-primary-pressed: var(--brand-200);
+    --bg-action-secondary: rgba(var(--neutral-0), 0.08);
+    --bg-action-secondary-hover: rgba(var(--neutral-0), 0.14);
+    --bg-action-secondary-pressed: rgba(var(--neutral-0), 0.2);
+    --bg-action-tertiary: rgba(var(--neutral-0), 0.08);
+    --bg-action-tertiary-hover: rgba(var(--neutral-0), 0.14);
+    --bg-action-tertiary-pressed: rgba(var(--neutral-0), 0.2);
+
+    --bg-disabled: var(--neutral-700);
+
+    --content-primary: var(--neutral-0);
+    --content-secondary: var(--neutral-300);
+    --content-tertiary: var(--neutral-1000);
+
+    --content-action-primary: var(--brand-300);
+    --content-action-primary-hover: var(--brand-200);
+    --content-action-primary-pressed: var(--brand-100);
+    --content-action-on-primary: var(--brand-900);
+    --content-action-on-secondary: var(--neutral-0);
+    --content-action-on-tertiary: var(--neutral-1000);
+
+    --content-disabled: var(--neutral-500);
+
+    --bg-accent-primary: var(--accent-400);
+    --bg-accent-secondary: var(--accent-900);
+    --content-accent-primary: var(--accent-300);
+    --content-accent-on-primary: var(--neutral-1000);
+    --border-accent: var(--accent-700);
+
+    --bg-shell: var(--neutral-900);
+    --content-on-shell: var(--neutral-0);
+    --content-on-shell-muted: var(--neutral-300);
+    --border-shell: var(--neutral-700);
+
+    --border-primary: var(--neutral-800);
+    --border-secondary: var(--neutral-100);
+    --border-action: var(--brand-300);
 }

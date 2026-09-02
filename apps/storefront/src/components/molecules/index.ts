@@ -1,3 +1,4 @@
+import { SellerEntryBar } from './SellerEntryBar/SellerEntryBar';
 import { Accordion } from './Accordion/Accordion';
 import { AddressForm } from './AddressForm/AddressForm';
 import { CartDropdownItem } from './CartDropdownItem/CartDropdownItem';
@@ -38,6 +39,7 @@ import { TabsList } from './TabsList/TabsList';
 import { UserNavigation } from './UserNavigation/UserNavigation';
 
 export {
+  SellerEntryBar,
   PrimeCategoryNavbar,
   CategoryNavbar,
   ParentCategoryLinks,

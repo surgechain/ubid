@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 
 import { Footer, Header } from '@/components/organisms';
+import { UbidBottomNav } from '@/components/ubid/UbidBottomNav/UbidBottomNav';
 import { TalkJsProvider } from '@/components/providers';
 import { retrieveCustomer } from '@/lib/data/customer';
 import { checkRegion } from '@/lib/helpers/check-region';
@@ -26,8 +27,9 @@ export default async function RootLayout({
     return (
       <>
         <Header locale={locale} />
-        {children}
+        <div className="pb-16 lg:pb-0">{children}</div>
         <Footer />
+        <UbidBottomNav />
       </>
     );
 
@@ -41,8 +43,9 @@ export default async function RootLayout({
       userEmail={user.email}
     >
       <Header locale={locale} />
-      {children}
+      <div className="pb-16 lg:pb-0">{children}</div>
       <Footer />
+      <UbidBottomNav />
     </TalkJsProvider>
   );
 }
