@@ -1,6 +1,7 @@
 # ADR-003 — uBid's canonical category taxonomy
 
-**Status:** applied 2026-09-02. Storefront + catalogue taxonomy only; the frozen
+**Status:** FROZEN by the owner 2026-09-02. Do not modify the department tree unless a real catalogue or import case proves a structural flaw.
+**Applied:** 2026-09-02, baseline commit `0266c8bf`. Storefront + catalogue taxonomy only; the frozen
 importer (ADR-002) was not modified.
 
 ## The problem
