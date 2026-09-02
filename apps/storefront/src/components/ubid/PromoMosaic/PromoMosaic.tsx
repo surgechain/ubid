@@ -1,116 +1,111 @@
-import Image from "next/image"
-
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
+import { CategoryArt, type Motif } from "@/components/ubid/CategoryArt/CategoryArt"
+
 /**
- * Mixed-size promotional block, placed mid-page as a break between product
- * rails: one tall tile at 40%, two stacked at 30%, one tall at 30%. Deliberately
- * not another six-card row.
+ * The large promotional block: one tall tile left, two stacked in the middle,
+ * one tall right. Mixed sizes are the point — a grid of equal tiles reads as a
+ * list, and this is the page's visual breath between product rails.
  *
- * Every tile points at something that exists today. Category promos such as
- * "Electronics deals" or "Beauty picks" are held back until uBid actually has
- * that inventory — a promo tile is a promise, and an empty category page is a
- * broken one.
+ * Department tiles link to selling rather than to an empty results page,
+ * because uBid has no sellers in those departments yet. The one tile backed by
+ * real marketplace data says so plainly and links to the real page.
  */
 type Tile = {
-  href: string
-  image: string
+  eyebrow: string
   title: string
-  body: string
-  cta?: string
-  soon?: boolean
+  cta: string
+  href: string
+  motif: Motif
+  note?: string
 }
 
 const LEFT: Tile = {
-  href: "/best-deals",
-  image: "/images/ubid/promo-compete.png",
-  title: "Compare sellers on one product",
-  body: "The same item, listed by several stores. Pick the price you like.",
-  cta: "Compare now",
+  eyebrow: "Home & furniture",
+  title: "Furnish the whole room",
+  cta: "Sell furniture on uBid",
+  href: "/start-selling",
+  motif: "furniture",
+  note: "No sellers yet",
 }
 
 const CENTRE: Tile[] = [
   {
-    href: "/make-an-offer",
-    image: "/images/ubid/promo-offer.png",
-    title: "Make an offer",
-    body: "Name your price on eligible items.",
-    soon: true,
+    eyebrow: "Real marketplace data",
+    title: "Where sellers compete on one product",
+    cta: "See best deals",
+    href: "/best-deals",
+    motif: "electronics",
   },
   {
-    href: "/wanted",
-    image: "/images/ubid/promo-deals.png",
-    title: "Wanted",
-    body: "Tell sellers what you are looking for.",
-    soon: true,
+    eyebrow: "Beauty & personal care",
+    title: "Everyday essentials, delivered",
+    cta: "Sell beauty on uBid",
+    href: "/start-selling",
+    motif: "beauty",
+    note: "No sellers yet",
   },
 ]
 
 const RIGHT: Tile = {
+  eyebrow: "Toys, auto & more",
+  title: "Bring your whole catalogue over",
+  cta: "Import your inventory",
   href: "/start-selling",
-  image: "/images/ubid/promo-sell-tall.png",
-  title: "Turn your inventory into a store",
-  body: "Open a uBid store and reach buyers already searching.",
-  cta: "Start selling",
+  motif: "toys",
 }
 
-const Soon = () => (
-  <span className="mt-2 w-fit rounded-full bg-accent-secondary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
-    Coming soon
+const Note = ({ children }: { children: string }) => (
+  <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-secondary">
+    {children}
   </span>
 )
 
-const TileBody = ({ t, big, anchor = "centre" }: { t: Tile; big?: boolean; anchor?: "centre" | "top" }) => (
-  <div
-    className={`relative z-10 flex flex-col ${
-      anchor === "top" ? "max-w-full justify-start" : "max-w-[62%] justify-center"
-    } ${big ? "p-6 lg:p-7" : "p-5"}`}
+const TileBody = ({ t, big }: { t: Tile; big?: boolean }) => (
+  <LocalizedClientLink
+    href={t.href}
+    className="group relative flex h-full w-full overflow-hidden rounded-xl border border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
   >
-    <h3 className={`font-bold leading-tight tracking-tight text-primary ${big ? "text-xl lg:text-2xl" : "text-base lg:text-lg"}`}>
-      {t.title}
-    </h3>
-    <p className="mt-1.5 text-sm text-secondary">{t.body}</p>
-    {t.soon ? <Soon /> : t.cta ? (
-      <span className="mt-3 w-fit text-sm font-semibold text-action underline underline-offset-2">{t.cta}</span>
-    ) : null}
-  </div>
+    <CategoryArt
+      motif={t.motif}
+      bleed
+      className="absolute inset-0 h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
+    />
+    <div
+      className={`relative z-10 flex h-full flex-col justify-end gap-1.5 ${
+        big ? "max-w-[70%] p-6 lg:p-7" : "max-w-[78%] p-5"
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">{t.eyebrow}</span>
+        {t.note ? <Note>{t.note}</Note> : null}
+      </div>
+      <p className={`font-bold leading-tight tracking-tight text-primary ${big ? "text-2xl lg:text-[1.9rem]" : "text-lg"}`}>
+        {t.title}
+      </p>
+      <span className="mt-1 w-fit rounded-full bg-action px-4 py-2 text-xs font-semibold text-action-on-primary transition-opacity group-hover:opacity-90">
+        {t.cta}
+      </span>
+    </div>
+  </LocalizedClientLink>
 )
 
 export const PromoMosaic = () => (
-  <section
-    className="mx-auto w-full max-w-[1440px] px-4 py-6 lg:px-6"
-    aria-label="Promotions"
-    data-testid="promo-mosaic"
-  >
-    <div className="grid gap-3 lg:grid-cols-[40fr_30fr_30fr]">
-      <LocalizedClientLink
-        href={LEFT.href}
-        className="group relative flex min-h-[220px] overflow-hidden rounded-xl border border-primary bg-component lg:min-h-[340px]"
-      >
-        <Image src={LEFT.image} alt="" fill sizes="(min-width:1024px) 40vw, 100vw" className="object-cover object-right" />
-        <TileBody t={LEFT} big />
-      </LocalizedClientLink>
-
-      <div className="grid gap-3 lg:grid-rows-2">
+  <section className="w-full py-7" aria-label="Featured departments">
+    <div className="mx-auto w-full max-w-[1400px] px-4 lg:px-8">
+      <div className="grid gap-3 lg:grid-cols-[1.25fr_1fr_0.85fr] lg:grid-rows-2">
+        <div className="min-h-[260px] lg:row-span-2">
+          <TileBody t={LEFT} big />
+        </div>
         {CENTRE.map((t) => (
-          <LocalizedClientLink
-            key={t.href}
-            href={t.href}
-            className="group relative flex min-h-[150px] overflow-hidden rounded-xl border border-primary bg-component"
-          >
-            <Image src={t.image} alt="" fill sizes="(min-width:1024px) 30vw, 100vw" className="object-cover object-right" />
+          <div key={t.title} className="min-h-[168px]">
             <TileBody t={t} />
-          </LocalizedClientLink>
+          </div>
         ))}
+        <div className="min-h-[260px] lg:col-start-3 lg:row-span-2 lg:row-start-1">
+          <TileBody t={RIGHT} big />
+        </div>
       </div>
-
-      <LocalizedClientLink
-        href={RIGHT.href}
-        className="group relative flex min-h-[220px] overflow-hidden rounded-xl border border-accent bg-accent-secondary lg:min-h-[340px]"
-      >
-        <Image src={RIGHT.image} alt="" fill sizes="(min-width:1024px) 30vw, 100vw" className="object-cover object-bottom" />
-        <TileBody t={RIGHT} big anchor="top" />
-      </LocalizedClientLink>
     </div>
   </section>
 )

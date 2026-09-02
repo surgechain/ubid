@@ -4,6 +4,7 @@ import Image from "next/image"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
+import { CategoryArt, type Motif } from "@/components/ubid/CategoryArt/CategoryArt"
 
 /**
  * Homepage hero.
@@ -19,7 +20,10 @@ export interface HeroSlide {
   body: string
   cta: string
   href: string
-  image: string
+  /** A photographic campaign image, when one exists for this slide. */
+  image?: string
+  /** Drawn campaign art, used where uBid has no photography for a department. */
+  motif?: Motif
   soon?: boolean
 }
 
@@ -84,17 +88,21 @@ export const HeroCarousel = ({ slides }: { slides: HeroSlide[] }) => {
               aria-roledescription="slide"
               aria-label={`${i + 1} of ${slides.length}: ${s.title}`}
             >
-              <div className="relative h-[320px] w-full overflow-hidden sm:h-[360px] lg:h-[400px]">
-                <Image
-                  src={s.image}
-                  alt=""
-                  fill
-                  priority={i === 0}
-                  sizes="(min-width:1024px) 1400px, 100vw"
-                  className="object-cover object-right"
-                />
-                <div className="relative z-10 flex h-full max-w-[54%] flex-col justify-center p-6 pl-14 lg:max-w-[46%] lg:p-12 lg:pl-20">
-                  <h2 className="text-2xl font-bold leading-[1.1] tracking-tight text-primary lg:text-[2.6rem]">
+              <div className="relative h-[400px] w-full overflow-hidden sm:h-[380px] lg:h-[400px]">
+                {s.image ? (
+                  <Image
+                    src={s.image}
+                    alt=""
+                    fill
+                    priority={i === 0}
+                    sizes="(min-width:1024px) 1400px, 100vw"
+                    className="object-cover object-right"
+                  />
+                ) : s.motif ? (
+                  <CategoryArt motif={s.motif} bleed className="absolute inset-0 h-full w-full" />
+                ) : null}
+                <div className="relative z-10 flex h-full max-w-[74%] flex-col justify-center p-5 pb-16 sm:max-w-[54%] sm:p-6 sm:pl-14 sm:pb-6 lg:max-w-[46%] lg:p-12 lg:pl-20">
+                  <h2 className="text-[1.6rem] font-bold leading-[1.08] tracking-tight text-primary sm:text-2xl lg:text-[2.6rem]">
                     {s.title}
                   </h2>
                   {s.soon ? (

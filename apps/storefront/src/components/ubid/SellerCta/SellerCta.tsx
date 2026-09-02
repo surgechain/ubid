@@ -1,27 +1,36 @@
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 /**
- * Seller acquisition. Compact by instruction — a full-bleed dark banner ate too
- * much of the page for a message that only needs one line and one button.
- * Orange is the seller/competition signal in the uBid palette, so the action
- * carries it while the surface stays light.
+ * Sell on uBid — one compact band, not a homepage-dominating banner.
+ *
+ * The homepage is for shopping; this is a link out to the seller funnel, sized
+ * accordingly. The full pitch lives on /start-selling.
  */
 export const SellerCta = () => (
-  <section className="mx-auto w-full max-w-[1440px] px-4 py-6 lg:px-6" data-testid="seller-cta">
-    <div className="flex flex-col gap-4 rounded-lg border border-accent bg-accent-secondary px-5 py-5 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <h2 className="text-lg font-bold tracking-tight text-primary lg:text-xl">Sell on uBid</h2>
-        <p className="mt-0.5 text-sm text-secondary">
-          Turn your inventory into an online store.
-        </p>
+  <section className="w-full pb-10 pt-3" aria-label="Sell on uBid">
+    <div className="mx-auto w-full max-w-[1400px] px-4 lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl border border-primary bg-secondary px-5 py-4">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <p className="text-base font-bold text-primary">Sell on uBid</p>
+          <p className="text-sm text-secondary">
+            Import your existing catalogue and reach buyers already comparing sellers.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <LocalizedClientLink
+            href="/start-selling"
+            className="rounded-full bg-action px-5 py-2.5 text-sm font-semibold text-action-on-primary transition-opacity hover:opacity-90"
+          >
+            Start selling
+          </LocalizedClientLink>
+          <LocalizedClientLink
+            href="/how-it-works"
+            className="rounded-full border border-primary px-5 py-2.5 text-sm font-semibold text-primary transition-colors hover:bg-primary"
+          >
+            How uBid works
+          </LocalizedClientLink>
+        </div>
       </div>
-      <LocalizedClientLink
-        href="/start-selling"
-        className="shrink-0 rounded-full bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-accent-on transition-opacity hover:opacity-90"
-        data-testid="seller-cta-button"
-      >
-        Start selling
-      </LocalizedClientLink>
     </div>
   </section>
 )

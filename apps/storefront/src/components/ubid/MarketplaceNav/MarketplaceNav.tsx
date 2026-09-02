@@ -1,22 +1,54 @@
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 /**
- * Secondary marketplace navigation, on the light band beneath the blue bar.
+ * Marketplace navigation, on the light band beneath the blue bar.
  *
- * Entries with no working feature behind them link to an explanatory page and
- * carry a visible "Soon" marker — never styled to look operational.
+ * Two groups, because they are two different jobs. The left group is shopping —
+ * it is what most visitors came for and it gets the visual weight. The right
+ * group explains how uBid works; those pages exist so the homepage does not
+ * have to carry the explanation itself.
+ *
+ * Entries with no working feature behind them carry a visible "Soon" and are
+ * never styled to look operational.
  */
 type NavItem = { label: string; href: string; soon?: boolean }
 
-export const MARKETPLACE_NAV: NavItem[] = [
+export const SHOP_NAV: NavItem[] = [
   { label: "Categories", href: "/categories" },
+  { label: "Flash deals", href: "/flash-deals", soon: true },
   { label: "Best deals", href: "/best-deals" },
-  { label: "Price drops", href: "/price-drops", soon: true },
+  { label: "Stores", href: "/stores" },
+  { label: "Trending", href: "/trending" },
+  { label: "Videos", href: "/videos" },
+]
+
+export const INFO_NAV: NavItem[] = [
+  { label: "How uBid works", href: "/how-it-works" },
   { label: "Make an offer", href: "/make-an-offer", soon: true },
   { label: "Wanted", href: "/wanted", soon: true },
-  { label: "Live", href: "/live", soon: true },
-  { label: "Stores", href: "/stores" },
 ]
+
+/** Kept for anything still importing the old flat list. */
+export const MARKETPLACE_NAV: NavItem[] = [...SHOP_NAV, ...INFO_NAV]
+
+const Soon = () => (
+  <span className="rounded-full bg-accent-secondary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
+    Soon
+  </span>
+)
+
+const Item = ({ item, muted }: { item: NavItem; muted?: boolean }) => (
+  <LocalizedClientLink
+    href={item.href}
+    className={`group flex items-center gap-1.5 whitespace-nowrap rounded-sm px-3 py-2 transition-colors hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action ${
+      muted ? "text-[13px] font-medium text-secondary" : "text-sm font-semibold text-primary"
+    }`}
+    data-testid={`marketplace-nav-${item.href.replace("/", "")}`}
+  >
+    {item.label}
+    {item.soon ? <Soon /> : null}
+  </LocalizedClientLink>
+)
 
 export const MarketplaceNav = ({ className = "" }: { className?: string }) => (
   <nav
@@ -24,20 +56,12 @@ export const MarketplaceNav = ({ className = "" }: { className?: string }) => (
     aria-label="Marketplace sections"
     data-testid="marketplace-nav"
   >
-    {MARKETPLACE_NAV.map((item) => (
-      <LocalizedClientLink
-        key={item.href}
-        href={item.href}
-        className="group flex items-center gap-1.5 whitespace-nowrap rounded-sm px-3 py-2 text-sm font-medium text-primary transition-colors hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action"
-        data-testid={`marketplace-nav-${item.href.replace("/", "")}`}
-      >
-        {item.label}
-        {item.soon ? (
-          <span className="rounded-full bg-accent-secondary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
-            Soon
-          </span>
-        ) : null}
-      </LocalizedClientLink>
+    {SHOP_NAV.map((item) => (
+      <Item key={item.href} item={item} />
+    ))}
+    <span aria-hidden="true" className="mx-2 h-5 w-px flex-none bg-primary opacity-20" />
+    {INFO_NAV.map((item) => (
+      <Item key={item.href} item={item} muted />
     ))}
   </nav>
 )
