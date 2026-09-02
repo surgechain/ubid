@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { event } from "../../../../../../lib/ubid-import/repo"
+import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
 
 /**
  * POST /vendor/imports/:id/items/:itemId — record the human decision.
@@ -10,7 +11,7 @@ import { event } from "../../../../../../lib/ubid-import/repo"
  * proposes; nothing is published on confidence alone.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = req.headers["x-seller-id"] as string
+  const sellerId = sellerIdFrom(req)
   const { id, itemId } = req.params
   const { decision, variant_id } = (req.body as any) || {}
   if (!["accept", "reject", "relink"].includes(decision)) {

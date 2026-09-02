@@ -1,12 +1,13 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { sellerIdFrom } from "../../../../../lib/ubid-import/seller"
 
 /**
  * GET /vendor/imports/:id/items — the seller review surface.
  * Filter with ?state=ready|ambiguous|new_product|invalid|skipped|committed
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = req.headers["x-seller-id"] as string
+  const sellerId = sellerIdFrom(req)
   const { id } = req.params
   const state = (req.query.state as string) || null
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)

@@ -1,10 +1,11 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { commitJob } from "../../../../../lib/ubid-import/commit"
+import { sellerIdFrom } from "../../../../../lib/ubid-import/seller"
 
 /** POST /vendor/imports/:id/commit — write accepted items into the catalogue. */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = req.headers["x-seller-id"] as string
+  const sellerId = sellerIdFrom(req)
   const { id } = req.params
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 

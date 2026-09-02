@@ -351,6 +351,10 @@ export const useCoreRoutes = (): Omit<INavItem, "pathname">[] => {
       to: "/inventory",
       items: [
         {
+          label: "Import products",
+          to: "/inventory/import",
+        },
+        {
           label: t("reservations.domain"),
           to: "/reservations",
         },

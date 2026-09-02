@@ -4,6 +4,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { contentHash, normalise, parseCsv, validate } from "../../../lib/ubid-import/csv"
 import { match } from "../../../lib/ubid-import/matcher"
 import { event, id, jobCounts, makeDeps } from "../../../lib/ubid-import/repo"
+import { sellerIdFrom } from "../../../lib/ubid-import/seller"
 
 /**
  * POST /vendor/imports  — ingest a CSV, validate, and run the shadow matcher.
@@ -16,7 +17,7 @@ import { event, id, jobCounts, makeDeps } from "../../../lib/ubid-import/repo"
  * human decision is required before commit — shadow mode.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = req.headers["x-seller-id"] as string
+  const sellerId = sellerIdFrom(req)
   if (!sellerId) {
     return res.status(400).json({ type: "not_allowed", message: "x-seller-id header is required" })
   }
@@ -116,7 +117,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 
 /** GET /vendor/imports — this seller's jobs only. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = req.headers["x-seller-id"] as string
+  const sellerId = sellerIdFrom(req)
   if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required" })
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const { rows } = await knex.raw(

@@ -10,7 +10,7 @@ export default defineConfig({
     react(),
     mercurDashboardPlugin({
       medusaConfigPath: "../api/medusa-config.ts",
-      backendUrl: process.env.MERCUR_BACKEND_URL ?? "",
+      backendUrl: process.env.MERCUR_BACKEND_URL ?? "https://ubid.surgechain.io",
     }),
   ],
 })

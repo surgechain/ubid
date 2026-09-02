@@ -135,6 +135,7 @@ declare module "@mercurjs/dashboard-sdk" {
     "customer-groups": true
     "customers": true
     "inventory": true
+    "inventory/import": true
     "offers": true
     "orders": true
     "payouts": true

@@ -1,9 +1,10 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
 
 /** GET /vendor/imports/:id — job summary, scoped to the calling seller. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = req.headers["x-seller-id"] as string
+  const sellerId = sellerIdFrom(req)
   const { id } = req.params
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const { rows } = await knex.raw(

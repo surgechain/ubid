@@ -737,6 +737,14 @@ export function getRouteMap({
                 handle: { breadcrumb: () => t("inventory.domain"), permissions: "inventory_item:read" },
                 children: [
                   {
+                    path: "import",
+                    lazy: async () => {
+                      const { ImportProductsPage } = await import("./pages/import");
+                      return { Component: ImportProductsPage };
+                    },
+                    handle: { breadcrumb: () => "Import products" },
+                  },
+                  {
                     path: "",
                     lazy: async () => {
                       const { InventoryListPage } =
