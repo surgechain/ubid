@@ -1,80 +1,114 @@
 import Image from "next/image"
 
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
+import { Carousel } from "@/components/ubid/Carousel/Carousel"
 import { PreviewChip } from "@/components/ubid/PreviewChip/PreviewChip"
 import { PLACEHOLDER_TRENDING } from "@/lib/placeholder/social"
-import type { HighlightProduct } from "@/lib/data/highlights"
+import { listProducts } from "@/lib/data/products"
 import { convertToLocale } from "@/lib/helpers/money"
 
 /**
  * Trending on uBid — social commerce shell.
  *
- * Creator identity and captions are placeholder (see lib/placeholder/social).
- * The tagged product on each card is real catalogue data, so the card shape and
- * the click-through are honest even while the social layer is unbuilt.
+ * Structurally different from a product rail on purpose: the imagery runs
+ * full-bleed to the card edge, the only chrome is a gradient at the foot for
+ * handle legibility, and the shoppable moment is a small dark tag floating over
+ * the picture rather than a card of specs. The dark tag is deliberate — it
+ * separates content from the blue/orange store chrome, so this reads as
+ * something a person made rather than another shelf.
+ *
+ * Creator identity is placeholder (lib/placeholder/social). The tagged product,
+ * its price and its link are real catalogue data, so the shoppable path works
+ * even while the social layer is unbuilt. No likes, views or follower counts
+ * exist anywhere — inventing engagement is inventing evidence.
  */
-export const TrendingRail = ({ products }: { products: HighlightProduct[] }) => {
-  if (!products.length) return null
-  const cards = PLACEHOLDER_TRENDING.map((c, i) => ({ ...c, product: products[i % products.length] }))
+export const TrendingRail = async ({ locale }: { locale: string }) => {
+  // Resolve the tagged products by handle so each card's price and link are the
+  // real catalogue entry for the item in that picture.
+  const { response } = await listProducts({
+    countryCode: locale,
+    queryParams: { handle: PLACEHOLDER_TRENDING.map((c) => c.productHandle), limit: 20 },
+  }).catch(() => ({ response: { products: [], count: 0 }, nextPage: null }))
+
+  const byHandle = new Map(response.products.map((p) => [p.handle, p]))
+  const cards = PLACEHOLDER_TRENDING.map((c) => {
+    const p = byHandle.get(c.productHandle)
+    if (!p) return null
+    const price = p.variants
+      ?.map((v) => v.calculated_price?.calculated_amount)
+      .filter((n): n is number => typeof n === "number")
+      .sort((a, b) => a - b)[0]
+    const currency = p.variants?.find((v) => v.calculated_price?.currency_code)
+      ?.calculated_price?.currency_code
+    return { ...c, title: p.title ?? "", price, currency }
+  }).filter((c): c is NonNullable<typeof c> => c !== null && typeof c.price === "number")
+
+  if (!cards.length) return null
 
   return (
-    <section className="mx-auto w-full max-w-[1440px] px-4 py-5 lg:px-6" data-testid="trending-rail">
-      <div className="mb-3 flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between">
-        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
-          <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight text-primary lg:text-2xl">
-            Trending on uBid
-            <PreviewChip />
-          </h2>
-          <p className="text-sm text-secondary">See what people are finding</p>
-        </div>
+    <section className="mx-auto w-full max-w-[1440px] px-4 py-6 lg:px-6" data-testid="trending-rail">
+      <div className="mb-4 flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
+        <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight text-primary lg:text-2xl">
+          Trending on uBid
+          <PreviewChip />
+        </h2>
+        <p className="text-sm text-secondary">Shop creator finds</p>
       </div>
 
-      <ul className="no-scrollbar -mx-2 flex snap-x snap-mandatory gap-4 overflow-x-auto px-2 pb-1 lg:grid lg:grid-cols-3 lg:overflow-visible">
-        {cards.map((c) => (
-          <li key={c.handle} className="w-[86vw] flex-none snap-start sm:w-[52%] lg:w-auto">
-            <article className="group flex h-full flex-col overflow-hidden rounded-lg border border-primary bg-component">
-              <div className="relative h-[240px] w-full overflow-hidden sm:h-[300px] lg:h-[340px]">
-                <Image
-                  src={c.image}
-                  alt=""
-                  fill
-                  sizes="(min-width:1024px) 33vw, 78vw"
-                  className="object-cover"
-                />
-                <span className="absolute left-3 top-3 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-primary">
-                  {c.handle}
+      <Carousel ariaLabel="Trending on uBid" className="gap-5" arrows="inset" dots>
+        {cards.map((c) => {
+          const price = convertToLocale({
+            amount: c.price!,
+            currency_code: c.currency ?? "",
+            maximumFractionDigits: 0,
+          })
+          return (
+            <article
+              key={c.handle}
+              className="relative h-[420px] w-[89vw] flex-none snap-start overflow-hidden rounded-[10px] sm:w-[60%] lg:h-[470px] lg:w-[calc((100%-2*1.25rem)/3)]"
+            >
+              <Image
+                src={c.image}
+                alt=""
+                fill
+                sizes="(min-width:1024px) 31vw, 89vw"
+                className="object-cover"
+              />
+
+              {/* Only chrome on the image: a foot gradient so the handle stays legible. */}
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
+              />
+
+              {/* Shoppable tag + the hotspot that ties it to the product in shot. */}
+              <LocalizedClientLink
+                href={`/products/${c.productHandle}`}
+                className="group absolute left-4 top-1/2 z-10 max-w-[74%] -translate-y-1/2 rounded-lg bg-black/85 px-3.5 py-2.5 text-left backdrop-blur-sm transition-colors hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                data-testid="trending-product-tag"
+              >
+                <span className="block truncate text-[13px] font-medium leading-tight text-white">
+                  {c.title}
                 </span>
-              </div>
-              <div className="flex flex-1 flex-col gap-3 p-4">
-                <p className="text-sm text-primary">{c.caption}</p>
-                <LocalizedClientLink
-                  href={`/products/${c.product.handle}`}
-                  className="mt-auto flex items-center gap-3 rounded-md border border-primary p-2 transition-colors hover:bg-secondary"
-                >
-                  <span className="relative block h-12 w-12 shrink-0 overflow-hidden rounded">
-                    {c.product.thumbnail ? (
-                      <Image src={c.product.thumbnail} alt="" fill sizes="48px" className="object-cover" />
-                    ) : null}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs text-secondary">{c.product.title}</span>
-                    <span className="block text-sm font-bold text-primary">
-                      {convertToLocale({
-                        amount: c.product.min_price,
-                        currency_code: c.product.currency_code,
-                        maximumFractionDigits: 0,
-                      })}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-xs font-semibold text-action underline underline-offset-2">
-                    Shop this
-                  </span>
-                </LocalizedClientLink>
-              </div>
+                <span className="mt-0.5 flex items-center gap-1.5 text-[15px] font-bold leading-tight text-white">
+                  {price}
+                  <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-none stroke-current stroke-[2.5]" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
+                </span>
+              </LocalizedClientLink>
+              <span
+                aria-hidden="true"
+                className="absolute left-9 top-1/2 z-10 mt-[58px] h-3.5 w-3.5 -translate-y-1/2 rounded-full bg-white ring-[5px] ring-white/35"
+              />
+
+              <span className="absolute bottom-4 left-4 z-10 text-sm font-semibold text-white drop-shadow">
+                {c.handle}
+              </span>
             </article>
-          </li>
-        ))}
-      </ul>
+          )
+        })}
+      </Carousel>
     </section>
   )
 }

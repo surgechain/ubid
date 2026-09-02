@@ -134,7 +134,7 @@ export default async function Home({
         </Rail>
       ) : null}
 
-      <TrendingRail products={competition} />
+      <TrendingRail locale={locale} />
 
       <CategoryProductRail
         title="Popular in electronics"
