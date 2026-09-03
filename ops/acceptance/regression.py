@@ -18,6 +18,10 @@ def call(m, p, b=None, tok=None, sid=None):
 def sql(q):
     p = subprocess.run(['psql','-h','localhost','-U','mercur','-d','mercur','-tAc',q], capture_output=True, text=True,
                        env={'PGPASSWORD': open('/home/administrator/.mercur_dbpass').read().strip(), 'PATH':'/usr/bin:/bin'})
+    # A failed query must never read as an empty result: that is how a check
+    # against a column that does not exist quietly reports success.
+    if p.returncode != 0:
+        raise AssertionError('SQL FAILED: %s :: %s' % (p.stderr.strip().splitlines()[0:1], q[:160]))
     return p.stdout.strip()
 
 results = []
@@ -152,6 +156,28 @@ select count(*) from price p
    and p.rules_count <> (select count(*) from price_rule r
                           where r.price_id = p.id and r.deleted_at is null)""")
 check('21 price rules_count matches live rules', bad_count == '0', f"prices with a lying rules_count: {bad_count}")
+
+# 22. Every offer on a variant shares that variant's PriceSet, and updating a
+# price set replaces its prices wholesale. One seller editing their own price
+# therefore used to delete every other seller's price on the same product; the
+# offer stayed listed and simply stopped having a price. This is the standing
+# check that no offer has lost its price that way. It is deliberately an
+# observation of live data rather than a price edit: the behavioural version of
+# this test would destroy real sellers' prices on the run where it failed, so it
+# lives in the Shopify acceptance suite against throwaway fixtures instead.
+orphaned = sql("""
+with priced as (
+  select o.id, o.variant_id,
+         (select count(*) from offer_offer_pricing_price l
+            join price p on p.id = l.price_id and p.deleted_at is null
+           where l.offer_id = o.id and l.deleted_at is null) as n
+    from offer o where o.deleted_at is null)
+select count(*) from priced a
+ where a.n = 0
+   and exists (select 1 from priced b
+                where b.variant_id = a.variant_id and b.n > 0)""")
+check('22 no offer lost its price to another seller', orphaned == '0',
+      f"listed offers with no price, alongside a priced offer on the same variant: {orphaned}")
 
 print()
 print(f"RESULT: {sum(results)}/{len(results)} passed")

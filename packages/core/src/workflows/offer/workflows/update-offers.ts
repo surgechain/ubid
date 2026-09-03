@@ -88,9 +88,44 @@ export const updateOffersWorkflow: ReturnWorkflow<
       filters: { id: offersWithPriceUpdates },
     }).config({ name: "get-offer-prices" })
 
+    /**
+     * Every offer on a variant shares that variant's PriceSet, and
+     * `updatePriceSets` replaces a set's prices wholesale: any price it is not
+     * given back is deleted. Passing only the edited offer's prices therefore
+     * destroyed every other seller's price on the same product — and any price
+     * the set carries that no offer owns. The rest of the set is read here so
+     * it can be handed back untouched.
+     */
+    const affectedPriceSetIds = transform({ offerRows }, ({ offerRows }) =>
+      Array.from(
+        new Set(
+          (
+            offerRows as Array<{
+              product_variant?: { price_set?: { id?: string } | null } | null
+            }>
+          )
+            .map((o) => o?.product_variant?.price_set?.id)
+            .filter((id): id is string => !!id),
+        ),
+      ),
+    )
+
+    const { data: priceSetRows } = useQueryGraphStep({
+      entity: "price_set",
+      fields: [
+        "id",
+        "prices.id",
+        "prices.amount",
+        "prices.currency_code",
+        "prices.min_quantity",
+        "prices.max_quantity",
+      ],
+      filters: { id: affectedPriceSetIds },
+    }).config({ name: "get-price-set-companions" })
+
     const pricingDiff = transform(
-      { input, offerRows },
-      ({ input, offerRows }) => {
+      { input, offerRows, priceSetRows },
+      ({ input, offerRows, priceSetRows }) => {
         const offerById = new Map(
           (offerRows as Array<{
             id: string
@@ -103,6 +138,13 @@ export const updateOffersWorkflow: ReturnWorkflow<
         )
 
         const priceSetUpserts: PricingTypes.UpsertPriceSetDTO[] = []
+        const upsertsBySet = new Map<string, Array<PricingTypes.CreatePricesDTO & { id?: string }>>()
+        const ownedBySet = new Map<string, Set<string>>()
+        const companionPrices = new Map<string, Array<any>>(
+          (
+            priceSetRows as Array<{ id: string; prices?: Array<any> | null }>
+          ).map((ps) => [ps.id, ((ps?.prices ?? []) as Array<any>).filter(Boolean)]),
+        )
         const toRemoveIds: string[] = []
         const newPriceOwners: Array<{
           offer_id: string
@@ -130,8 +172,13 @@ export const updateOffersWorkflow: ReturnWorkflow<
             )
           }
 
+          // A graph row for an offer that has no prices yields a nullish
+          // entry rather than an empty list, and reading `.id` off it threw —
+          // so an offer whose price was lost could never be given one back.
           const ownedIds = new Set(
-            (loaded.prices ?? []).map((p) => p.id),
+            ((loaded.prices ?? []) as Array<{ id: string } | null | undefined>)
+              .filter((p): p is { id: string } => !!p?.id)
+              .map((p) => p.id),
           )
           const incomingIds = offer.prices
             .map((p) => p.id)
@@ -176,10 +223,15 @@ export const updateOffersWorkflow: ReturnWorkflow<
 
           const newRowCount = offer.prices.filter((p) => !p.id).length
 
-          priceSetUpserts.push({
-            id: priceSetId,
-            prices: upsertPrices,
-          })
+          const ownForSet = upsertsBySet.get(priceSetId) ?? []
+          ownForSet.push(...upsertPrices)
+          upsertsBySet.set(priceSetId, ownForSet)
+
+          const ownedForSet = ownedBySet.get(priceSetId) ?? new Set<string>()
+          for (const ownedId of ownedIds) {
+            ownedForSet.add(ownedId)
+          }
+          ownedBySet.set(priceSetId, ownedForSet)
 
           if (newRowCount > 0) {
             newPriceOwners.push({
@@ -188,6 +240,37 @@ export const updateOffersWorkflow: ReturnWorkflow<
               newRowCount,
             })
           }
+        }
+
+        for (const [priceSetId, own] of upsertsBySet) {
+          const owned = ownedBySet.get(priceSetId) ?? new Set<string>()
+          const preserved = (companionPrices.get(priceSetId) ?? [])
+            .filter((price) => price?.id && !owned.has(price.id))
+            .map((price) => {
+              /**
+               * `rules` is deliberately omitted. The pricing module only
+               * rewrites a price's rules when rules are supplied, so leaving
+               * them out keeps each preserved price's `offer_id` rule exactly
+               * as it is — the rule that gives a seller's price its identity.
+               */
+              const kept: PricingTypes.CreatePricesDTO & { id?: string } = {
+                id: price.id,
+                amount: Number(price.amount),
+                currency_code: price.currency_code,
+              }
+              if (price.min_quantity !== undefined && price.min_quantity !== null) {
+                kept.min_quantity = price.min_quantity
+              }
+              if (price.max_quantity !== undefined && price.max_quantity !== null) {
+                kept.max_quantity = price.max_quantity
+              }
+              return kept
+            })
+
+          priceSetUpserts.push({
+            id: priceSetId,
+            prices: [...preserved, ...own],
+          })
         }
 
         return {
