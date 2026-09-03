@@ -1,315 +1,378 @@
-# ADR-006 — Automated Bargaining (Delegated Authority over PriceProposal)
+# ADR-006 rev 2 — Automated Bargaining & Deal Check
 
-**Status: DESIGN ONLY. Nothing here is implemented.** Stops for owner approval before any code.
+**Status: APPROVED IN PRINCIPLE with owner rulings locked (rev 2). DESIGN ONLY — nothing implemented.**
+Stops for owner approval of this revision before any production code.
 
-Builds on ADR-005. The PriceProposal backend (`75115ee8`) is the execution primitive and does not
-change shape here: a proposal still targets one SellerOffer, counters are still immutable versions,
-and an accepted proposal still issues a buyer-specific price-list entitlement.
-
-What changes is **who decides**. Today a human seller decides. This design lets uBid decide —
-*only* inside authority a seller has explicitly delegated.
+Builds on ADR-005 / `75115ee8`. The PriceProposal backend does not change shape: a proposal targets one
+SellerOffer, counters are immutable versions, an accepted proposal issues a buyer-specific price-list
+entitlement, and checkout re-derives the price server-side.
 
 ---
 
-## 0. The product position this serves
+## 0. The product stack — three layers, deliberately separate
+
+| Layer | Owns | Must NOT know |
+|---|---|---|
+| **SellerOffer** | a seller's listing: their public price, their stock | anything about negotiation |
+| **PriceProposal** (`75115ee8`) | the transaction primitive: versions, entitlement, checkout, isolation | who decided, and why |
+| **Bargaining Mandate** | the seller's delegated authority, immutable and versioned | any specific buyer |
+| **Automated Bargaining Engine** | the decision: accept · counter · decline · escalate | how the answer is worded |
+| **Deal Check** | the consumer experience — *"find me a better purchasable price"* | floors, ladders, mandates |
+
+The separation is structural, not descriptive. The engine is a pure function returning a decision; it
+performs no writes and composes no sentences. Deal Check composes the consumer outcome and never sees a
+mandate. PriceProposal executes and never asks who authorised it. Each layer can be tested, replayed and
+replaced on its own — and a future Copilot or retention-offer surface plugs in at the Deal Check seam
+without touching pricing.
 
 > **eBay:** ask the seller if they'll take less.
 > **uBid:** tell us what you'd pay, and we'll see what deal we can get you right now.
 
-The consumer outcome is **"check uBid before you buy"**. That only works if an answer arrives in
-seconds, with no seller online. A seller-inbox workflow cannot deliver it, so the inbox is **not**
-the primary experience — it is the fallback when no authority has been delegated.
-
-Two things follow, and they constrain everything below:
-
-1. **Buy Now is never obstructed.** Bargaining is strictly secondary on the page and in the code
-   path. If the engine is slow, misconfigured or switched off, the product page still sells.
-2. **uBid never invents seller authority.** Every automated accept or counter must be traceable to
-   an explicit, versioned mandate the seller created. Outside it: decline, counter within bounds, or
-   escalate — never improvise.
+The consumer promise is **check uBid before you buy**. Deal Check is that promise's surface; it is not a
+button bolted onto a product page.
 
 ---
 
-## 1. Architecture
+## 1. Owner rulings — locked
 
-```
-   Buyer names a price
-            │
-            ▼
-   ┌────────────────────┐     reads (never writes)
-   │ Bargaining Engine  │ ─────────────────────────►  BargainingMandate (versioned, immutable)
-   │  pure decision fn  │ ─────────────────────────►  effective price · stock · buyer history
-   └─────────┬──────────┘
-             │ ACCEPT │ COUNTER │ DECLINE │ ESCALATE
-             ▼
-   ┌────────────────────────────────────────────┐
-   │ PriceProposal  (ADR-005, unchanged shape)  │
-   │  accept() → price-list entitlement         │
-   │  counter() → new immutable version         │
-   └────────────────────────────────────────────┘
-             │
-             ▼
-   DecisionRecord (append-only): inputs, mandate version, rule that authorised it
-```
+| # | Ruling |
+|---|---|
+| **1** | **Pause stops new negotiations only.** Entitlements already accepted stay valid until their existing expiry. A seller pausing bargaining never retroactively revokes a buyer's accepted deal. |
+| **2** | **No jitter.** The ladder is deterministic. Equivalent buyers get identical prices. Fairness, auditability and reproducibility beat obscuring the ladder. |
+| **3** | **uBid speaks as itself.** *"Let's see if uBid can get you a better price."* → *"We checked the seller's terms. We can do ₱23,200."* Never *"the seller countered"* unless a human seller actually did. |
+| **4** | **Gross floors approved for V1** — cost basis does not exist. The mandate must be architected so a `NET_MARGIN` policy can be added later **without replacing the engine**. V1 must not claim to protect margin. |
+| **5** | **The effective selling price is a CEILING.** Bargaining starts from the lowest price the buyer is already entitled to and may only improve it — never worsen it. |
 
-The engine is a **pure function of explicit inputs**. It performs no writes of its own: it returns a
-decision, and the existing PriceProposal service performs the state transition. That separation is
-what makes it testable, replayable and auditable — the same inputs must always yield the same
-decision, and the record says which rule authorised it.
+### Ruling 5 in practice
 
-It runs **synchronously inside the buyer's request**. It is arithmetic plus a few indexed reads;
-there is no queue, no worker, no new infrastructure. Target: well under a second, because the
-product promise is an instant answer.
+Public ₱25,000 · Flash Deal ₱22,000 · buyer proposes ₱23,000.
+
+**Wrong:** accept at ₱23,000. That charges the buyer *more* than they could already pay, in response to
+them asking for less.
+
+**Right:** `ALREADY_BETTER` → *"Good news — this item is already available for ₱22,000."* The buyer
+proceeds at ₱22,000, and no proposal is created.
+
+Consequences that fall out of treating `E` as a ceiling rather than a comparison:
+
+- Every decision is computed against `E` = the lowest price this buyer can already obtain (public price, active promotion, or an entitlement they already hold).
+- Floors expressed as a percentage are percentages **of `E`**, so a promotion cannot silently authorise a deeper discount.
+- A negotiated price that ends up worse than a later promotion must lose at checkout: **the buyer always pays the better of the two.**
 
 ---
 
-## 2. The mandate — how authority is delegated
+## 2. The mandate
 
-A mandate is **not a settings row that gets edited in place**. It is an immutable, versioned grant.
-Every automated act cites the exact version that authorised it, so "why did uBid sell my item at
-₱23,200?" always has an exact answer.
+Immutable and versioned. Every automated act cites the version and the rule that authorised it.
 
 | Field | Meaning |
 |---|---|
+| `policy_kind` | **`GROSS_PRICE`** (V1) · `NET_MARGIN` (later, additive) |
 | `authority_mode` | `none` · `counter_only` · `accept_and_counter` |
-| `floor` | the price below which uBid may never accept or counter |
-| `accept_at_or_above` | uBid may accept immediately at or above this |
-| `counter_policy` | the concession ladder (§4) |
-| `max_rounds` | how many counters one negotiation may run |
-| `proposal_ttl` / `entitlement_ttl` | how long an offer stands, how long an accepted price is purchasable |
-| `min_stock_to_bargain` | do not bargain down to the last units |
-| `max_live_entitlements` | how many accepted prices may stand at once against this listing |
-| `max_qty_per_proposal` | per-negotiation quantity cap |
-| `bargain_during_promotion` | whether to bargain while a Flash Deal is running |
+| `floor` | never accept or counter below this |
+| `accept_at_or_above` | accept immediately at or above this |
+| `counter_policy` · `max_rounds` | the concession ladder and how long it runs |
+| `counter_ttl` | how long a counter stands — **minutes**, not hours (§4.3) |
+| `entitlement_ttl` | how long an accepted price is purchasable |
+| `min_stock_to_bargain` · `max_live_entitlements` | inventory protection |
+| `bargain_during_promotion` | bargain while a promotion runs, or stand aside |
 | `abuse` | per-buyer open/round/cooldown limits |
-| `effective_from` / `superseded_by` | version chain |
+| `effective_from` · `superseded_by` | the version chain |
 
-**Invariants, enforced at mandate creation, not at decision time:**
+### 2.1 Extensibility without replacing the engine (ruling 4)
 
-- `floor ≤ accept_at_or_above ≤ effective price` — a mandate that cannot be satisfied is rejected up front.
-- `authority_mode = none` means the engine never acts, whatever the other numbers say.
-- Setting a threshold is **not** delegation. Automatic acceptance requires `accept_and_counter` **and**
-  an explicit acknowledgement by the seller. ADR-005 deliberately left `auto_accept_at_or_above`
-  inert; it stays inert until a mandate turns it on.
-- Mandates are **never** created by uBid on a seller's behalf, and no default mandate exists. A seller
-  who has configured nothing is in `none`, and their listings behave exactly as they do today.
+The engine never reads `floor` directly. It calls one resolver:
 
-**Kill switch.** A seller can pause bargaining instantly; the engine stops acting on the next
-request. ⚖️ *Owner ruling needed:* on pause, entitlements already issued should be **honoured** until
-they lapse (recommended — the buyer was told the price was theirs), rather than voided.
+```
+floorFor(mandate, context) -> amount in the buyer's currency
+   GROSS_PRICE : the seller's configured amount, or a percentage of E
+   NET_MARGIN  : (cost + required margin + commission + fees) grossed up   [not implemented]
+```
+
+Adding `NET_MARGIN` later means implementing one function and a data path for cost — the ladder,
+authority model, audit trail and state machine are untouched. **V1 says "lowest price I'll accept",
+never "protect my margin"**, because the data to compute margin does not exist: every
+`commission_line` currently has `rate = 0` and `amount = 0`, and `offer` has no cost column.
+
+### 2.2 A threshold is not delegation
+
+Entering a lowest acceptable price configures a **number**. It does not authorise anything. Automated
+selling begins only when the seller explicitly grants it:
+
+```
+   [ ] Allow uBid to negotiate automatically
+```
+
+Unchecked — or never touched — means `authority_mode = none`: the engine never acts, whatever numbers
+are stored. There is no default mandate, and uBid never creates one on a seller's behalf.
+
+### 2.3 Mandate versioning — what happens to negotiations in flight
+
+**A negotiation is pinned to the mandate version that opened it.** Editing a mandate creates a new
+version that applies to *new* negotiations; it never rewrites one already under way.
+
+If a seller raises their floor above a counter uBid has already made, that outstanding counter is
+**honoured until it expires** — uBid said "we can do ₱23,200" under authority the seller had granted,
+and ruling 1's principle is that a seller's change of mind does not retroactively cancel a buyer's
+deal. The seller's exposure is bounded because `counter_ttl` is minutes, not hours (§4.3).
+
+Pausing behaves identically: in-flight counters stand until they lapse, accepted entitlements stand
+until they expire, and no new negotiation starts.
 
 ---
 
-## 3. State machine
+## 3. State transitions
 
-PriceProposal's states are unchanged. Automation adds **authorship**, not new lifecycle:
+PriceProposal's states are unchanged. Automation adds authorship and a short-lived counter.
 
 ```
-  buyer proposes ──► [ENGINE EVALUATES] ──┬─► ACCEPTED      (entitlement issued, no seller online)
-                                          ├─► COUNTERED  ──► new version, authored_by = ubid_agent
-                                          │                     │
-                                          │                     └─► buyer accepts ──► ACCEPTED
-                                          │                     └─► buyer counters ──► [ENGINE EVALUATES] (round+1)
-                                          ├─► DECLINED      (generic message)
-                                          └─► ESCALATED  ──► OPEN, awaiting the seller (ADR-005 manual path)
+  Deal Check: buyer names a price
+            │
+            ▼
+     [ ENGINE EVALUATES ]  ── pinned to mandate version v
+            │
+            ├── B ≥ E ........................ ALREADY_BETTER   (no proposal created)
+            ├── ACCEPT ....................... proposal ACCEPTED → entitlement → checkout
+            ├── COUNTER ...................... new version, authored_by = ubid_agent,
+            │                                  expires in counter_ttl
+            │                                     ├── buyer accepts → ACCEPTED → entitlement
+            │                                     ├── buyer re-offers → ENGINE (round + 1)
+            │                                     └── lapses → EXPIRED
+            ├── DECLINE ...................... proposal DECLINED (terminal)
+            └── ESCALATE ..................... proposal OPEN, awaiting a human seller (ADR-005)
 ```
 
-Every version records `authored_by ∈ {buyer, seller, ubid_agent}` and, for `ubid_agent`, the
-`mandate_version_id`. A seller must always be able to see which prices *they* set and which uBid set
-under their authority.
-
-`ESCALATED` is the honest outcome when a buyer's offer is outside delegated authority but the
-mandate says "ask me". It is the bridge back to the ADR-005 seller queue, which therefore remains —
-as a fallback, not the main workflow.
+Every version records `authored_by ∈ {buyer, seller, ubid_agent}`; agent-authored versions also record
+`mandate_version_id`. A seller can always separate the prices they set from the prices uBid set under
+their authority — which is what makes the audit trail meaningful rather than decorative.
 
 ---
 
-## 4. The decision function
+## 4. The decision
 
-Inputs: effective price `E`, buyer amount `B`, quantity `q`, round `r`, mandate `M`, available
-stock, live entitlements, buyer history. Output: one of `ACCEPT | COUNTER(C) | DECLINE | ESCALATE`.
-
-```
-if B ≥ E                      → "You can buy it now for E"     (never take more than the going price)
-if M.authority_mode = none    → ESCALATE                        (manual, ADR-005)
-if stock < M.min_stock_to_bargain            → DECLINE / ESCALATE per mandate
-if live_entitlements ≥ M.max_live_entitlements → DECLINE / ESCALATE per mandate
-if B ≥ M.accept_at_or_above and mode = accept_and_counter → ACCEPT
-if B ≥ M.floor                → COUNTER(C)
-else                          → COUNTER(C) if M.counter_low_offers else DECLINE
-```
-
-### 4.1 The concession ladder — and why the counter must not depend on the buyer's number
-
-Naive designs compute the counter from the buyer's offer (meet-in-the-middle). That is an
-information leak: every probe returns a function of the buyer's input, and a few probes triangulate
-the floor.
-
-**The counter is a function of `(E, round, mandate)` only — never of `B`.**
+Inputs: effective price `E`, buyer amount `B`, quantity `q`, round `r`, mandate `M`, stock, live
+entitlements, buyer history. Output: exactly one of `ALREADY_BETTER | ACCEPT | COUNTER(C) | DECLINE |
+ESCALATE`.
 
 ```
-C(r) = quantise( A + (E − A) × decay(r) )      decay = [0.60, 0.30, 0.00]
+if B ≥ E                                   → ALREADY_BETTER      (ruling 5: E is a ceiling)
+if M.authority_mode = none                 → ESCALATE            (manual, ADR-005)
+if stock < M.min_stock_to_bargain          → DECLINE | ESCALATE  per mandate
+if live_entitlements ≥ M.max_live_entitlements → DECLINE | ESCALATE
+if B ≥ floorFor(M, ctx) and B ≥ M.accept_at_or_above
+   and M.authority_mode = accept_and_counter → ACCEPT
+if B ≥ floorFor(M, ctx)                    → COUNTER(C)
+otherwise                                  → COUNTER(C) if M.counter_low_offers else DECLINE
 ```
 
-So the ladder for a listing is fixed: round 1 lands between the public price and the accept
-threshold, and the final round lands *at* the threshold. A buyer offering ₱21,000 and a buyer
-offering ₱22,900 receive the **same** counter in the same round. Probing reveals the ladder — which
-is the same for everyone and reveals only an *upper* bound on the floor — not the floor itself.
+### 4.1 The ladder (ruling 2 — deterministic)
 
-`quantise` snaps counters to a coarse grid derived from `E` (e.g. 1% steps), so the ladder cannot be
-read as a precise arithmetic function of hidden constants.
+```
+C(r) = quantise( A + (E − A) × decay(r) )        decay = [0.60, 0.30, 0.00]
+```
 
-**Worked example** (public ₱25,000; floor and threshold private):
+**`C` is a function of `(E, r, M)` and never of `B`.** A counter computed from the buyer's bid returns a
+function of their input, and a handful of probes triangulate the floor. Buyer-independent counters mean
+two buyers offering ₱21,000 and ₱22,900 receive the *same* counter in the same round: probing reveals
+the ladder — identical for everyone, and only an upper bound on the floor.
 
-| Buyer offers | Engine | Buyer sees |
-|---|---|---|
-| ₱15,000 | below floor | "That's too low. Try a higher amount." |
-| ₱21,000 | above floor, below threshold | "We can do **₱23,200**." |
-| ₱23,500 | at or above threshold | "Done — ₱23,500 is yours." |
+The ladder converges to `A` by the final round, so a negotiation always ends somewhere the seller has
+already said yes to. Counters snap to a coarse grid derived from `E`.
 
 ### 4.2 Residual leak, stated plainly
 
-The accept/decline boundary is still an oracle: each attempt reveals one bit about the threshold.
-This cannot be eliminated while offering instant automated acceptance; it can only be made
-expensive. Controls: `max_rounds` per negotiation (default 3), open-negotiation and cooldown limits
-per buyer per listing, and **replay** — a repeat negotiation inside the cooldown window returns the
-same ladder rather than re-evaluating. Cross-account probing is an abuse signal, not a pricing
-problem, and is handled as such (§6).
+The accept/decline boundary remains a one-bit oracle per attempt. It cannot be removed while offering
+instant automated acceptance — only made expensive (§6). Recording this honestly is part of the design;
+a seller enabling automated selling deserves to know the shape of the exposure.
 
-⚖️ *Owner ruling needed:* whether counters may carry small per-buyer jitter. Jitter slows collusive
-probing but breaks "same offer, same answer" fairness. **Recommendation: no jitter** — fairness is
-worth more than the marginal leak, and rate limits already bound the attack.
+### 4.3 Why a counter expires in minutes
 
----
-
-## 5. Interaction with promotions and Flash Deals
-
-The substrate proven in `2e6adfa6` already lets a base price, a negotiated price and a promotional
-price coexist in one PriceSet. Bargaining adds policy questions on top:
-
-- **The floor is evaluated against the effective price `E`, never the public price.** During a Flash
-  Deal, `E` is the promo price; a floor expressed as "90% of list" must not silently authorise a
-  deeper discount than the seller intended.
-- **Never negotiate above the going price.** If the buyer's offer is at or above `E`, the answer is
-  "you can buy it now for `E`" — not an acceptance. Accepting ₱21,000 while a Flash Deal offers
-  ₱20,000 would overcharge a buyer who asked for a *better* price.
-- **The buyer always gets the better of the two.** If a Flash Deal starts after an entitlement is
-  issued and beats it, checkout must charge the promo price. This needs an explicit rule and a test;
-  two active price lists on one PriceSet is exactly the coexistence case that has produced defects
-  before.
-- `bargain_during_promotion` lets a seller switch bargaining off while a promotion runs.
+`counter_ttl` is short by design. It bounds three things at once: the seller's exposure to a mandate
+they have since changed (§2.3), how long stock is informally spoken for, and how long a probe's result
+stays useful. Recommended default **30 minutes**, against `entitlement_ttl` measured in hours.
 
 ---
 
-## 6. Abuse and fairness controls
+## 5. Concurrent negotiations
 
-| Vector | Control |
-|---|---|
-| Floor discovery by bisection | counters independent of `B`; quantised ladder; `max_rounds`; cooldown; replay inside the window |
-| Many accounts probing one listing | per-account **and** per-device/IP limits; velocity anomaly flags the listing, not the price |
-| Negotiation spam | ADR-005's `max_open_per_buyer` and cooldown, already implemented and proven |
-| Entitlement hoarding | `max_live_entitlements` per listing; entitlements are time-boxed and single-use |
-| Response-shape leakage | DECLINE and ESCALATE are **indistinguishable** to the buyer in body and timing |
-| Timing leakage | the decision path performs the same work whatever the outcome |
-| Cross-tenant | unchanged from ADR-005: proposals are per-SellerOffer, cross reads 404 |
+Because the ladder is deterministic and buyer-independent, simultaneous buyers are treated identically —
+same round, same counter, no auction dynamics and nothing to game by timing.
 
----
+Acceptance still does **not** reserve stock (ADR-005 ruling). Automation makes over-acceptance easy, so
+the mandate bounds it:
 
-## 7. Auditability
+- `max_live_entitlements` caps how many accepted prices may stand against one listing at once. Beyond it: decline or escalate per mandate.
+- `min_stock_to_bargain` stops bargaining down to the last units.
+- Beyond those caps the ADR-005 behaviour already holds and is proven: first to check out wins, the loser fails cleanly with *"Accepted — item sold out"*, and is **never rerouted to another seller**.
 
-Every automated act writes an append-only `DecisionRecord`: the inputs (`E`, `B`, `q`, `r`, stock,
-live entitlements), the mandate version, the rule that authorised the outcome, the decision, and the
-resulting proposal version. Two properties follow:
-
-- **Replayable.** The engine being pure means any past decision can be re-run from its record and
-  must produce the same output. That is how a dispute is settled.
-- **Attributable.** A seller can be shown "uBid accepted ₱23,200 under mandate v3, rule
-  `accept_at_or_above`, on 4 Sep" — never "the system decided".
-
-The seller-facing report is *"what uBid did for you"*: offers received, counters made, deals closed,
-revenue, and the average discount against list.
+One live negotiation per buyer per listing. A second attempt while one is open returns the existing
+negotiation rather than starting a parallel one.
 
 ---
 
-## 8. Buyer experience
+## 6. Abuse and rate limits
+
+| Limit | Default | Purpose |
+|---|---|---|
+| Rounds per negotiation | 3 | bounds probing and keeps the experience short |
+| Live negotiations per buyer per listing | 1 | no parallel ladders |
+| Cooldown after a negotiation closes | 60 min | within it, a repeat **replays the same ladder** rather than re-evaluating |
+| Negotiations per buyer per day | 10 | marketplace-wide |
+| Per-device / per-IP velocity | flagged | cross-account probing is an abuse signal, not a pricing problem |
+| Listing-level anomaly | flagged | a spike of negotiations on one listing alerts; it never moves the price |
+
+Response-shape discipline: `DECLINE` and `ESCALATE` are indistinguishable to the buyer in body **and**
+timing, and the decision path performs the same work whatever the outcome.
+
+---
+
+## 7. Buyer experience — Deal Check
+
+Buy Now stays dominant. Deal Check is the secondary action and never blocks ordinary checkout.
 
 ```
    ₱25,256
 
-   [ Buy now ]                     ← primary, never obstructed
+   [ Buy now ]
 
    Try a better price
-   See if uBid can get you a better deal.
+   Let's see if uBid can get you a better price.
 ```
 
-The modal asks for one number and answers immediately: **accepted**, **countered** (with the amount
-and a countdown), or **too low**. An accepted or countered-and-accepted price becomes the same
-private entitlement proven in ADR-005, and the buyer proceeds to normal checkout.
+The buyer enters one number and gets one of four consumer outcomes — worded as uBid, never as the
+seller (ruling 3):
 
-The buyer never sees: the floor, the thresholds, the ladder, the mandate, or the number of rounds
-remaining as a policy value.
+| Outcome | Buyer sees | Underneath |
+|---|---|---|
+| **DEAL** | "Deal. You got it for ₱22,500." | proposal ACCEPTED, entitlement issued |
+| **COUNTER** | "We checked the seller's terms. We can do ₱23,200." | agent-authored version, expires in minutes |
+| **ALREADY BETTER** | "Good news — it's already available for ₱22,000." | no proposal created; buyer proceeds at `E` |
+| **NO DEAL** | "We couldn't get that price. You can still buy it for ₱25,000." | DECLINED — and never punitive |
 
-⚖️ *Owner ruling needed — disclosure.* The buyer should not be led to believe a person is bargaining.
-Recommended framing is uBid acting openly on the seller's terms — *"We checked the seller's terms
-and we can do ₱23,200"* — rather than *"the seller says…"*, which would be untrue when no human was
-involved.
+The buyer never sees the floor, the thresholds, the ladder, the number of rounds as a policy value, or
+any likelihood of acceptance. A counter shows its countdown, with **Accept** and **Try another amount**
+(until rounds run out) alongside **Buy now**, which stays available throughout.
 
 ---
 
-## 9. What must change in the existing implementation
+## 8. Seller experience
 
-Concrete, from the code as it stands at `75115ee8`:
+A merchant should never meet the word "ladder". The panel reads:
+
+```
+   Let uBid negotiate for you
+
+   Public price            ₱25,000
+   Lowest price I'll accept ₱22,500
+
+   uBid can automatically:
+     ✓ Decline offers that are too low
+     ✓ Counter within my limits
+     ✓ Accept qualifying offers
+     ✓ Never sell below my limit
+
+   [ ] Allow uBid to negotiate automatically        ← the authority grant
+   [ Pause negotiation ]
+```
+
+Two supporting surfaces:
+
+- **Preview before enabling** — *"An offer of ₱21,000 would be countered at ₱23,200. An offer of ₱23,500 would be accepted."* The seller sees their own policy played back in concrete money before they grant authority.
+- **"What uBid did for you"** — offers received, counters made, deals closed, revenue, average discount against list, each traceable to a mandate version.
+
+Advanced controls (rounds, TTLs, promotion interaction, entitlement caps) exist in the mandate and stay
+out of the default surface.
+
+---
+
+## 9. Audit evidence
+
+Every automated act writes an append-only `DecisionRecord`:
+
+| Field | |
+|---|---|
+| inputs | `E`, `B`, quantity, round, stock, live entitlements |
+| authority | `mandate_version_id` + the rule that authorised the outcome |
+| decision | `ALREADY_BETTER · ACCEPT · COUNTER · DECLINE · ESCALATE` |
+| result | the proposal version created, if any |
+| when | server timestamp |
+
+Two properties follow, and both are the reason the engine is a pure function:
+
+- **Replayable** — any past decision re-runs from its record and must reproduce exactly. That is how a dispute is settled.
+- **Attributable** — *"uBid accepted ₱23,200 under mandate v3, rule `accept_at_or_above`, on 4 Sep"* — never "the system decided".
+
+---
+
+## 10. What must change in the existing implementation
+
+From the code as it stands at `75115ee8`:
 
 | # | Change | Why |
 |---|---|---|
-| 1 | `createProposal` compares the buyer's amount against `offer.base_amount` (base price, `price_list_id IS NULL`) — must use the **effective** price including active promotions | otherwise, during a Flash Deal, uBid would accept an offer *above* the price the buyer could simply pay |
-| 2 | Below-floor is a hard `400 "too low"` inside `createProposal` | the decision belongs to the engine, which may counter instead; the route must be able to return a counter |
-| 3 | `proposed_by ∈ {buyer, seller}` | needs `authored_by ∈ {buyer, seller, ubid_agent}` plus `mandate_version_id` for attribution |
-| 4 | `ubid_price_proposal_policy` is mutable in place | mandates must be immutable and versioned, or no automated act can cite its authority |
-| 5 | `auto_accept_at_or_above` exists and is inert | activation must require `authority_mode` **and** explicit seller acknowledgement — not merely a number being present |
-| 6 | no `max_rounds` | unbounded counters are both a UX and a probing problem |
-| 7 | no cap on concurrent accepted entitlements per listing | automation can accept many buyers against one unit; `max_live_entitlements` is needed |
-| 8 | **no cost data, and commission is currently 0%** — verified: `commission_line.rate = 0` and `amount = 0` on every line, and `offer` has no cost column | net-margin floors are **not computable today**. V1 floors must be **gross**; net floors need seller cost input and configured commission rules first |
-| 9 | decisions must be idempotent per (proposal version, mandate version) | a retried request must not produce a second counter |
-| 10 | `expireDue` covers proposals and entitlements | extend to close negotiations abandoned mid-ladder |
+| 1 | compare against the **effective** price, not `offer.base_amount` | ruling 5: `E` is the ceiling, and it must include active promotions |
+| 2 | `B ≥ base` currently returns a 400 error | it must become the friendly `ALREADY_BETTER` outcome, with no proposal created |
+| 3 | below-floor is a hard 400 inside `createProposal` | the decision belongs to the engine, which may counter instead |
+| 4 | add `authored_by` + `mandate_version_id` | `proposed_by` cannot distinguish a seller from uBid acting for them |
+| 5 | policy row is mutable in place | mandates must be immutable and versioned, and negotiations pinned to a version |
+| 6 | `auto_accept_at_or_above` is inert | activation requires the explicit authority grant, not a stored number |
+| 7 | no `max_rounds`, no `counter_ttl` | unbounded counters are a UX, exposure and probing problem |
+| 8 | no cap on concurrent entitlements | automation can accept many buyers against one unit |
+| 9 | no `policy_kind` | ruling 4: `NET_MARGIN` must be addable without replacing the engine |
+| 10 | decisions must be idempotent per (proposal version, mandate version) | a retried request must not produce a second counter |
+| 11 | extend expiry sweeps to lapse counters | negotiations abandoned mid-ladder must close |
 
-Nothing in the entitlement mechanism, the pricing-context verification, the availability check or
-the cross-seller isolation needs to change. That is the point of having proven them first.
-
----
-
-## 10. Acceptance matrix (for the eventual build)
-
-1. A mandate in `none` never produces an automated act.
-2. An offer at or above the threshold is accepted with no seller online, and issues a valid entitlement.
-3. An offer between floor and threshold is countered at the ladder value for that round.
-4. Two buyers offering different amounts in the same round receive the **same** counter.
-5. An offer below the floor is declined, and the message is identical whatever the floor is.
-6. DECLINE and ESCALATE are indistinguishable in response body and timing.
-7. `max_rounds` is enforced; the final counter lands at the threshold, never below the floor.
-8. No automated act is ever below the floor — proven by exhaustive search over the ladder.
-9. An offer at or above the effective price returns "buy it now", never an acceptance.
-10. During a Flash Deal, the floor is evaluated against the promo price, and the buyer pays the better of promo and negotiated.
-11. `max_live_entitlements` caps concurrent accepted prices on one listing.
-12. Every automated act cites a mandate version, and replaying the record reproduces the decision exactly.
-13. Pausing the mandate stops new acts immediately; existing entitlements behave per the owner's ruling.
-14. All ADR-005 invariants still hold, and the three suites stay green.
+Unchanged, and deliberately so: the entitlement mechanism, the pricing-context verification, the
+checkout availability guard, and cross-seller isolation. All four are already proven.
 
 ---
 
-## 11. Rollback
+## 11. Acceptance matrix
 
-The engine is additive and switchable: `BARGAINING_ENGINE_ENABLED` off, or every mandate in `none`,
-returns the system exactly to the proven ADR-005 behaviour — manual proposals, seller decides. No
-public price is ever mutated by any of this, so there is nothing to restore. Entitlements already
-issued remain valid and single-use.
+**Authority**
+1. `authority_mode = none` never produces an automated act, whatever numbers are stored.
+2. Storing a floor without the grant activates nothing.
+3. Revoking or pausing stops new negotiations; outstanding counters and entitlements survive to their own expiry.
+4. A negotiation is pinned to its mandate version; editing the mandate mid-negotiation does not change its ladder.
+
+**The ceiling (ruling 5)**
+5. Buyer offers above a live promotion → `ALREADY_BETTER`, no proposal, buyer proceeds at the promotional price.
+6. A promotion starting after an entitlement is issued and beating it → the buyer pays the promotional price.
+7. Percentage floors are computed against `E`, so a promotion never authorises a deeper discount.
+
+**The ladder (ruling 2)**
+8. Two buyers offering different amounts in the same round receive an identical counter.
+9. Repeating the same negotiation inside the cooldown replays the same ladder.
+10. No automated act is ever below the floor — proven by exhaustive search over the ladder.
+11. `max_rounds` enforced; the final counter lands at the accept threshold.
+
+**Consumer outcomes**
+12. Each of DEAL / COUNTER / ALREADY BETTER / NO DEAL renders its stated copy, and none names the seller as the actor.
+13. No response exposes floor, threshold, ladder or rounds remaining as policy.
+14. `DECLINE` and `ESCALATE` are indistinguishable in body and timing.
+
+**Inventory & concurrency**
+15. `max_live_entitlements` caps concurrent accepted prices on one listing.
+16. Two accepted buyers on a final unit: first to check out wins, loser fails cleanly, never rerouted.
+
+**Audit**
+17. Every automated act cites a mandate version and replays to the same decision.
+
+**Regression**
+18. All ADR-005 invariants hold; price-proposal, marketplace regression and Shopify Phase 2A stay green.
 
 ---
 
-## 12. Rulings requested
+## 12. Rollback
 
-1. **Pause semantics** — honour outstanding entitlements (recommended) or void them.
-2. **Counter jitter** — none (recommended, for fairness) or per-buyer jitter to slow collusive probing.
-3. **Disclosure wording** — confirm uBid speaks as itself acting on the seller's terms, not as the seller.
-4. **Floors are gross in V1** — confirm, given commission is currently 0% and no cost data exists.
-5. **Flash Deal precedence** — confirm the buyer always pays the better of promotional and negotiated.
+`BARGAINING_ENGINE_ENABLED` off, or every mandate in `none`, returns the system exactly to the proven
+ADR-005 behaviour: manual proposals, seller decides. No public price is ever mutated by any of this, so
+there is nothing to restore. Entitlements already issued remain valid and single-use, per ruling 1.
+
+---
+
+## 13. Deferred, with reasons
+
+- **`NET_MARGIN` floors** — needs seller cost data and configured commission rules. Architected for, not built.
+- **Deal Check across sellers** — the promise "uBid finds you a better deal" eventually implies asking *several* sellers' mandates for the same canonical product and presenting the best. The Deal Check seam is designed for it, but it is not in this scope: fanning one buyer action out into N negotiations has fairness, abuse and seller-relations consequences that deserve their own ruling. V1 Deal Check negotiates the listing the buyer is looking at.
+- **Advanced seller policy UI** — rounds, TTLs, caps stay in the mandate and out of the merchant's way until there is evidence a merchant wants them.
