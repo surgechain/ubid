@@ -86,5 +86,13 @@ export default defineMiddlewares({
       matcher: "/vendor/*",
       middlewares: [requireOperationalSeller],
     },
+    {
+      // Shopify signs the RAW request body. Re-serialising the parsed JSON
+      // changes key order and whitespace, so the HMAC of a genuine delivery
+      // would never match and every webhook would be rejected as forged.
+      matcher: "/ubid/shopify/webhook",
+      methods: ["POST"],
+      bodyParser: { preserveRawBody: true },
+    },
   ],
 })

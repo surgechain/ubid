@@ -21,7 +21,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
             match_method, candidate_ids, match_evidence, invalid_reasons, decision,
             matched_variant_id, decided_variant_id, offer_id, created_product_id, commit_error,
             category_state, category_external, proposed_category_id, category_confidence,
-            category_method, category_evidence, decided_category_id
+            category_method, category_evidence, decided_category_id,
+            source_id, external_id, price_state, source_price, source_currency
        FROM ubid_import_item
       WHERE job_id=:id ${state ? "AND state=:st" : ""}
       ORDER BY row_number`,

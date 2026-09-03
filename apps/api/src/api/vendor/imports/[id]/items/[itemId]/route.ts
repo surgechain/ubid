@@ -14,7 +14,7 @@ import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   const sellerId = sellerIdFrom(req)
   const { id, itemId } = req.params
-  const { decision, variant_id, category_id } = (req.body as any) || {}
+  const { decision, variant_id, category_id, price } = (req.body as any) || {}
   if (!["accept", "reject", "relink"].includes(decision)) {
     return res.status(400).json({ message: "decision must be accept, reject or relink" })
   }
@@ -33,6 +33,38 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   }
   if (decision === "relink" && !variant_id) {
     return res.status(400).json({ message: "relink requires variant_id" })
+  }
+
+  // Ruling 8: a source that does not quote PHP produces a staged row with no
+  // price, and the seller supplies one here. uBid never converts a foreign
+  // price into pesos on the seller's behalf — a wrong marketplace price is a
+  // real loss, and an invented exchange rate is a wrong price with a decimal
+  // point. `price_state` is NULL for every CSV row, so this branch is
+  // unreachable from the frozen CSV path.
+  if (item.price_state === "required_php" && decision !== "reject") {
+    const supplied = price === undefined || price === null || price === "" ? null : Number(price)
+    const already = Number(item.normalised?.price)
+    if (supplied === null && !(Number.isFinite(already) && already > 0)) {
+      return res.status(400).json({
+        type: "invalid_data",
+        message:
+          `This item is priced in ${String(item.source_currency || "another currency").toUpperCase()} ` +
+          `on the source store. Enter the price in PHP to import it.`,
+      })
+    }
+    if (supplied !== null) {
+      if (!Number.isFinite(supplied) || supplied <= 0) {
+        return res.status(400).json({ type: "invalid_data", message: "The PHP price must be greater than zero" })
+      }
+      await knex.raw(
+        `UPDATE ubid_import_item
+            SET normalised = jsonb_set(
+                  jsonb_set(normalised, '{price}', to_jsonb(:p::numeric)),
+                  '{currency_code}', '"php"'::jsonb),
+                price_state = 'ok', updated_at = now()
+          WHERE id = :id`,
+        { p: supplied, id: itemId })
+    }
   }
 
   // A category may only be set to something that already exists in uBid's tree.
