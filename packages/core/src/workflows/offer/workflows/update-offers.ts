@@ -21,7 +21,11 @@ import {
 import { MedusaError, Modules } from "@medusajs/framework/utils"
 import { UpdateOfferDTO, MercurModules, OfferDTO } from "@mercurjs/types"
 
-import { removeOfferPricesStep, updateOffersStep } from "../steps"
+import {
+  loadPriceSetCompanionsStep,
+  removeOfferPricesStep,
+  updateOffersStep,
+} from "../steps"
 import { assertOfferPriceOwnership } from "../utils"
 import { OfferWorkflowEvents } from "../../events"
 
@@ -111,22 +115,13 @@ export const updateOffersWorkflow: ReturnWorkflow<
       ),
     )
 
-    const { data: priceSetRows } = useQueryGraphStep({
-      entity: "price_set",
-      fields: [
-        "id",
-        "prices.id",
-        "prices.amount",
-        "prices.currency_code",
-        "prices.min_quantity",
-        "prices.max_quantity",
-      ],
-      filters: { id: affectedPriceSetIds },
-    }).config({ name: "get-price-set-companions" })
+    const priceSetCompanions = loadPriceSetCompanionsStep({
+      price_set_ids: affectedPriceSetIds,
+    })
 
     const pricingDiff = transform(
-      { input, offerRows, priceSetRows },
-      ({ input, offerRows, priceSetRows }) => {
+      { input, offerRows, priceSetCompanions },
+      ({ input, offerRows, priceSetCompanions }) => {
         const offerById = new Map(
           (offerRows as Array<{
             id: string
@@ -141,11 +136,15 @@ export const updateOffersWorkflow: ReturnWorkflow<
         const priceSetUpserts: PricingTypes.UpsertPriceSetDTO[] = []
         const upsertsBySet = new Map<string, Array<PricingTypes.CreatePricesDTO & { id?: string }>>()
         const ownedBySet = new Map<string, Set<string>>()
-        const companionPrices = new Map<string, Array<any>>(
-          (
-            priceSetRows as Array<{ id: string; prices?: Array<any> | null }>
-          ).map((ps) => [ps.id, ((ps?.prices ?? []) as Array<any>).filter(Boolean)]),
-        )
+        const companionPrices = new Map<string, Array<any>>()
+        for (const price of (priceSetCompanions ?? []) as Array<any>) {
+          if (!price?.id || !price?.price_set_id) {
+            continue
+          }
+          const list = companionPrices.get(price.price_set_id) ?? []
+          list.push(price)
+          companionPrices.set(price.price_set_id, list)
+        }
         const toRemoveIds: string[] = []
         const newPriceOwners: Array<{
           offer_id: string
@@ -264,15 +263,21 @@ export const updateOffersWorkflow: ReturnWorkflow<
             .filter((price) => price?.id && !owned.has(price.id))
             .map((price) => {
               /**
-               * `rules` is deliberately omitted. The pricing module only
-               * rewrites a price's rules when rules are supplied, so leaving
-               * them out keeps each preserved price's `offer_id` rule exactly
-               * as it is — the rule that gives a seller's price its identity.
+               * The rules are handed back with the price, not omitted.
+               *
+               * Omitting them looked safer — the pricing module only rewrites
+               * rules when rules are supplied — but a price with no rules is
+               * indistinguishable from any other price of the same currency in
+               * the same set, and the module then dropped one of them. That
+               * silently destroyed another seller's price even though its id
+               * was in the payload. Restating each price's own `offer_id` rule
+               * keeps every price identifiable.
                */
               const kept: PricingTypes.CreatePricesDTO & { id?: string } = {
                 id: price.id,
                 amount: Number(price.amount),
                 currency_code: price.currency_code,
+                rules: (price.rules ?? {}) as Record<string, string>,
               }
               if (price.min_quantity !== undefined && price.min_quantity !== null) {
                 kept.min_quantity = price.min_quantity

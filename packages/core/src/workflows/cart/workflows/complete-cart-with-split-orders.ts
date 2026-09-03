@@ -35,6 +35,7 @@ import {
     validateCartPaymentsStep,
 } from "@medusajs/medusa/core-flows"
 import { CreateOrderGroupDTO, MercurModules, SellerDTO } from "@mercurjs/types"
+import { assertOfferAvailabilityStep } from "../steps/assert-offer-availability"
 import { createOrderGroupStep } from "../../order-group"
 import { OrderGroupWorkflowEvents } from "../../events"
 import {
@@ -414,6 +415,30 @@ export const completeCartWithSplitOrdersWorkflow = createWorkflow(
                 },
                 prepareOfferInventoryInput
             )
+
+            /**
+             * Availability is confirmed when a line is added to a cart and then
+             * never re-checked, so between adding and paying another buyer can
+             * take the last unit. Re-assert it here, the moment before the
+             * reservation is written, or two carts on the same final unit both
+             * complete and the seller is oversold.
+             */
+            const availabilityRequest = transform(
+                { cart: cartData.data },
+                ({ cart }) => ({
+                    items: ((cart.items ?? []) as Array<{
+                        quantity: number
+                        offer?: { id?: string } | null
+                    }>)
+                        .map((i) => ({
+                            offer_id: i.offer?.id as string,
+                            quantity: Number(i.quantity),
+                        }))
+                        .filter((i) => !!i.offer_id),
+                })
+            )
+
+            assertOfferAvailabilityStep(availabilityRequest)
 
             // Native reserveInventoryStep rejects the extra `manage_inventory`
             // key, so strip it and drop unmanaged offers before reserving.

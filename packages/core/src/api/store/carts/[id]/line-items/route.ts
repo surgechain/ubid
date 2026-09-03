@@ -41,6 +41,40 @@ export const POST = async (
     )
   }
 
+  /**
+   * A negotiated price is quantity-bound, and a line item carries exactly one
+   * unit price — so a larger quantity cannot be part-negotiated. Refuse it and
+   * say what to do, rather than silently charging the listed price for units the
+   * buyer believes they negotiated.
+   */
+  try {
+    const customerId = (req as any)?.auth_context?.actor_id
+    if (customerId) {
+      const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+      const { rows } = await knex.raw(
+        `SELECT quantity FROM ubid_price_proposal
+          WHERE customer_id = :c AND offer_id = :o AND status = 'ACCEPTED'
+            AND order_id IS NULL
+            AND (entitlement_expires_at IS NULL OR entitlement_expires_at > now())
+          ORDER BY quantity DESC LIMIT 1`,
+        { c: customerId, o: offer_id },
+      )
+      const negotiated = rows?.[0]?.quantity
+      if (negotiated != null && Number(item.quantity) > Number(negotiated)) {
+        throw new MedusaError(
+          MedusaError.Types.INVALID_DATA,
+          `Your accepted offer covers ${negotiated} item(s). Reduce the quantity, ` +
+            `or buy the rest at the listed price in a separate line.`,
+        )
+      }
+    }
+  } catch (e) {
+    if (e instanceof MedusaError) {
+      throw e
+    }
+    // a missing price-proposal table must not stop an ordinary add-to-cart
+  }
+
   await addToCartWorkflow(req.scope).run({
     input: {
       cart_id,
