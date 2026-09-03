@@ -179,5 +179,18 @@ select count(*) from priced a
 check('22 no offer lost its price to another seller', orphaned == '0',
       f"listed offers with no price, alongside a priced offer on the same variant: {orphaned}")
 
+# 23. The browser must never be able to name its own price. `unit_price` was
+# accepted from the client on add-to-cart and flowed through to a completed
+# order, so any buyer could pay any amount they chose. Price is resolved
+# server-side from the SellerOffer; this proves the field cannot be injected.
+s, c23 = call('POST', '/store/carts', {'region_id': rid, 'email': em}, tok=tok)
+cid23 = c23['cart']['id']
+s23, d23 = call('POST', f'/store/carts/{cid23}/line-items',
+                {'offer_id': o1['id'], 'quantity': 1, 'unit_price': 1}, tok=tok)
+stored = sql(f"select coalesce(min(unit_price)::text,'none') from cart_line_item "
+             f"where cart_id='{cid23}' and deleted_at is null")
+check('23 buyer cannot set its own price', s23 >= 400 or stored not in ('1', '1.00'),
+      f"http={s23} stored_unit_price={stored} (injected 1)")
+
 print()
 print(f"RESULT: {sum(results)}/{len(results)} passed")

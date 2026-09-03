@@ -12,7 +12,19 @@ export const POST = async (
   res: MedusaResponse,
 ) => {
   const cart_id = req.params.id
-  const { additional_data, metadata, offer_id, ...item } = req.validatedBody
+  const {
+    additional_data,
+    metadata,
+    offer_id,
+    // Defence in depth: never forward a caller-supplied price into the cart,
+    // whatever the schema happens to allow. The server prices the line.
+    unit_price: _ignoredUnitPrice,
+    compare_at_unit_price: _ignoredCompareAt,
+    ...item
+  } = req.validatedBody as typeof req.validatedBody & {
+    unit_price?: number
+    compare_at_unit_price?: number
+  }
 
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
   const { data: offers } = await query.graph({
