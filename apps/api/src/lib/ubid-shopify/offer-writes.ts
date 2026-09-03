@@ -28,12 +28,21 @@ export interface OfferPriceRow { id: string; amount: number; currency_code: stri
 
 export const readOfferPrices = async (knex: any, offerId: string): Promise<OfferPriceRow[]> => {
   const { rows } = await knex.raw(
+    /**
+     * `price_list_id IS NULL` is load-bearing. A negotiated price (ADR-005) or a
+     * promotional price carries the SAME `offer_id` rule as the seller's own
+     * price, so without this filter "the seller's price" stops being a single
+     * number: the read returns several rows and which one is treated as the
+     * listing price depends on row order. Synchronisation must only ever see,
+     * and only ever write, the seller's base price.
+     */
     `SELECT p.id, p.amount::numeric AS amount, p.currency_code
        FROM price p
        JOIN price_rule pr ON pr.price_id = p.id
                          AND pr.attribute = 'offer_id' AND pr.value = :o
                          AND pr.deleted_at IS NULL
-      WHERE p.deleted_at IS NULL`,
+      WHERE p.deleted_at IS NULL
+        AND p.price_list_id IS NULL`,
     { o: offerId })
   return rows.map((r: any) => ({ id: r.id, amount: Number(r.amount), currency_code: r.currency_code }))
 }

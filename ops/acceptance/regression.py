@@ -185,12 +185,52 @@ check('22 no offer lost its price to another seller', orphaned == '0',
 # server-side from the SellerOffer; this proves the field cannot be injected.
 s, c23 = call('POST', '/store/carts', {'region_id': rid, 'email': em}, tok=tok)
 cid23 = c23['cart']['id']
-s23, d23 = call('POST', f'/store/carts/{cid23}/line-items',
-                {'offer_id': o1['id'], 'quantity': 1, 'unit_price': 1}, tok=tok)
-stored = sql(f"select coalesce(min(unit_price)::text,'none') from cart_line_item "
-             f"where cart_id='{cid23}' and deleted_at is null")
-check('23 buyer cannot set its own price', s23 >= 400 or stored not in ('1', '1.00'),
-      f"http={s23} stored_unit_price={stored} (injected 1)")
+# Every shape a buyer might use to name their own price. Each must be refused
+# outright, or ignored in favour of the server-resolved price -- never stored.
+INJECTIONS = [
+    ('unit_price = 1',            {'unit_price': 1}),
+    ('unit_price = 0',            {'unit_price': 0}),
+    ('unit_price negative',       {'unit_price': -500}),
+    ('unit_price huge',           {'unit_price': 999999999}),
+    ('unit_price fractional',     {'unit_price': 0.0001}),
+    ('compare_at_unit_price',     {'compare_at_unit_price': 1}),
+    ('both price fields',         {'unit_price': 2, 'compare_at_unit_price': 3}),
+]
+inj_fail = []
+for label, payload in INJECTIONS:
+    si, di = call('POST', f'/store/carts/{cid23}/line-items',
+                  dict({'offer_id': o1['id'], 'quantity': 1}, **payload), tok=tok)
+    if si < 400:
+        inj_fail.append(f"{label} accepted (http={si})")
+stored_prices = sql(f"select coalesce(string_agg(distinct unit_price::text,','),'none') "
+                    f"from cart_line_item where cart_id='{cid23}' and deleted_at is null")
+check('23 buyer cannot set its own price (7 shapes)',
+      not inj_fail and stored_prices == 'none',
+      f"refused={len(INJECTIONS)-len(inj_fail)}/{len(INJECTIONS)} stored={stored_prices}"
+      + (f" LEAKED: {inj_fail[:2]}" if inj_fail else ""))
+
+# 24. A seller may only write prices their own SellerOffer owns. Passing another
+# offer's price id must be refused, or one seller could rewrite another's price.
+tok24 = call('POST', '/auth/member/emailpass',
+             {'email': 'kickz@mercur.dev', 'password': 'supersecret'})[1].get('token')
+own = sql("""select pr.value||'|'||p.id from price p
+   join price_rule pr on pr.price_id=p.id and pr.attribute='offer_id' and pr.deleted_at is null
+   join offer o on o.id=pr.value and o.deleted_at is null and o.seller_id='sel_01M1GV4KV5QM5D35G686H1PSCV'
+  where p.deleted_at is null and p.price_list_id is null limit 1""")
+foreign_price = sql("""select p.id from price p
+   join price_rule pr on pr.price_id=p.id and pr.attribute='offer_id' and pr.deleted_at is null
+   join offer o on o.id=pr.value and o.deleted_at is null and o.seller_id<>'sel_01M1GV4KV5QM5D35G686H1PSCV'
+  where p.deleted_at is null and p.price_list_id is null limit 1""")
+if own and foreign_price and tok24:
+    my_offer = own.split('|')[0]
+    s24, d24 = call('POST', f'/vendor/offers/{my_offer}',
+                    {'prices': [{'id': foreign_price, 'amount': 1, 'currency_code': 'php'}]},
+                    tok=tok24, sid='sel_01M1GV4KV5QM5D35G686H1PSCV')
+    still = sql(f"select amount::text from price where id='{foreign_price}' and deleted_at is null")
+    check('24 a seller cannot write another offer\'s price', s24 >= 400 and still not in ('1', '1.00'),
+          f"http={s24} foreign_price_now={still}")
+else:
+    check('24 a seller cannot write another offer\'s price', False, 'fixture unavailable')
 
 print()
 print(f"RESULT: {sum(results)}/{len(results)} passed")

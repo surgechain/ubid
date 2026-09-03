@@ -1,6 +1,8 @@
 # ADR-005 — Buyer Price Negotiation (PriceProposal)
 
-**Status: DESIGN ONLY. Nothing in this document is implemented.** Stops here for owner approval.
+**Status: APPROVED by the owner. DESIGN ONLY — no PriceProposal entity, route or UI is implemented.**
+The P0 pricing prerequisites are now fixed and regression-proven; implementation of PriceProposal itself
+is not started and awaits a further instruction.
 
 Cross-checked against the live Mercur/uBid architecture on 155.117.40.122, not designed in the
 abstract. Every mechanism below names the file, table or workflow it reuses.
@@ -48,9 +50,43 @@ becomes another instance of the cross-seller defect fixed in `085caaa3`.
 
 | # | Prerequisite | Status |
 |---|---|---|
-| **P0-1** | The browser cannot set its own price | ✅ **done** `69397e1a` |
-| **P0-2** | Offer price reads must exclude negotiated / price-list prices | ⛔ **open** |
-| **P0-3** | Companion-price preservation must exclude price-list prices | ⛔ **open** |
+| **P0-1** | No buyer-controlled field may determine the authoritative price | ✅ **done** `69397e1a` — now 7 injection shapes + cross-offer, regression 23/24 |
+| **P0-2** | Offer price reads must exclude negotiated / price-list prices | ✅ **done** — `readOfferPrices` filters `price_list_id IS NULL` |
+| **P0-3** | A price-list price must survive a base-price edit | ✅ **done** — but **not the defect originally described**; see below |
+
+### What P0-3 actually was
+
+The originally stated defect — companion-price preservation feeding price-list prices back into
+`updatePriceSets` and duplicating them as base prices — **did not reproduce.** Built as a fixture
+(seller A base ₱1250, negotiated ₱900, seller B base ₱1490 on one PriceSet) and edited A's base
+price: the negotiated price survived intact, no duplicate row, seller B untouched. The query graph
+does not return price-list prices as companions, so the inferred hazard was not real.
+
+The **real** adjacent defect was found by testing the next case: a negotiated price that is
+**linked to the offer** (`offer_offer_pricing_price`) counts as *owned* by that offer, so a routine
+base-price edit — which naturally does not pass it back — **deleted it**. Proven: negotiated ₱900 →
+`GONE`, base → ₱1400. Fixed by excluding price-list prices from `ownedIds`, so a base-price write
+can never own, and therefore never delete, a negotiated or promotional price. Acceptance test **6d**
+failed first (`negotiated=₱GONE`) and now passes (`negotiated=₱900`, base ₱1888).
+
+**Accuracy note:** P0-2's impact is *order-dependent*, not a silent overwrite. The read returns both
+prices (proven: `'1999\n900'`), and which is treated as the listing price depends on row order;
+`assertOfferPriceOwnership` would turn the worst case into a failed sync rather than corrupted money.
+It is fixed because "the seller's price" must never be ambiguous — the substrate Flash Deals and
+PriceProposal both depend on.
+
+### Pricing substrate — proven coexistence
+
+One PriceSet now demonstrably carries, without interference:
+
+| price | owner | proven by |
+|---|---|---|
+| base ₱1250 → ₱1999 | seller A's listing | tests 6, 6c |
+| negotiated ₱900 | a single buyer's entitlement | tests 5b, 6b, 6d |
+| base ₱1490 | seller B's listing | tests 3, 6 |
+
+A Flash Deal price is the same shape as the negotiated price — a price-list price on the same set —
+so the same guards cover it.
 
 **P0-1** was found while cross-checking this design's checkout contract. `unit_price` was accepted
 from the client on add-to-cart and reached a completed order — a buyer could pay any amount. Fixed,
@@ -72,6 +108,53 @@ price-list prices exist today (the 6 in the database are soft-deleted), so there
 but this feature introduces them onto variants that have offers, which is precisely the trigger.
 Required spike before build: confirm whether `price_set.prices` in the graph returns price-list
 prices; if it does, exclude them from the companion set.
+
+---
+
+## 2b. Owner rulings (approved — binding on implementation)
+
+**Ruling 1 — Inventory.** Option B approved. **Acceptance does not reserve inventory.** Reservation
+begins only through the normal checkout path. An accepted proposal grants *a time-limited right to
+purchase at a negotiated price*, never ownership of stock — reserving on acceptance would make
+stock-denial cheap and let abandoned negotiations starve ordinary buyers. Buyer UI must read:
+**"Offer accepted — price guaranteed until [time], while stock lasts."**
+
+**Ruling 2 — Seller floor is PRIVATE.** Buyers never see the floor, auto-reject threshold,
+auto-accept threshold or negotiating range. A below-floor proposal returns something generic —
+*"This offer is too low. Try a higher amount."* The threshold is never revealed, and must not leak
+through **response timing or API response differences** either.
+
+**Ruling 3 — Counters.** Immutable versioning approved, modelled as a `NegotiationThread` containing
+immutable `PriceProposalVersion` rows, each recording proposer, amount, quantity, timestamp,
+expiration and state. Acceptance targets one exact version id; a superseded version can never be
+accepted afterwards. Never mutate a historical amount.
+
+**Ruling 4 — Entitlement.** The price-list/rule approach is approved in principle. The server may add
+`price_proposal_id` to the pricing context **only** after verifying all of: the authenticated buyer
+owns it; that exact version is accepted; it has not expired; it targets this SellerOffer; the
+requested quantity is permitted; the SellerOffer is still active; and sufficient inventory remains.
+Checkout and completion **re-derive the price server-side** — the stored cart unit price is never
+trusted.
+
+**Permanent invariant.** *No buyer-controlled field may determine the authoritative checkout price.*
+The only legitimate custom-pricing paths are explicit, server-authorised mechanisms.
+
+**Expiration** uses server timestamps; a UI countdown is informational only. If a browser sits open
+past expiry, checkout reverts to the valid public price or requires the buyer to accept the changed
+state explicitly — it never silently charges something different.
+
+**Accepted but out of stock** displays **"Accepted — item sold out"**. A proposal targets one
+SellerOffer and is **never rerouted to another seller**.
+
+**Seller configuration, V1:** `Accept offers: ON/OFF`, optional private `Minimum proposal`, optional
+`Proposal expiration`. Auto-accept stays schema-present and **inert**; the seller accepts, counters
+or declines manually. Deterministic automatic negotiation may follow once real behaviour is observed.
+
+**Auditability.** History is append-oriented and must record creation, counter, acceptance,
+rejection, withdrawal, expiration, checkout consumption, stock failure and administrative
+intervention. The accepted price and version are never lost after purchase, and order evidence must
+trace: `SellerOffer → NegotiationThread → accepted PriceProposalVersion → pricing entitlement →
+cart line → order line`.
 
 ---
 
@@ -458,7 +541,15 @@ of Phase 2A. Every assertion below must fail first against an unimplemented or b
 
 ---
 
-## 13. Open questions for the owner
+## 13. Open questions — resolved by owner ruling
+
+1. **Inventory** — resolved: Option B, reserve at checkout (Ruling 1).
+2. **Automatic acceptance** — resolved: inert in V1 (Ruling 4 / seller configuration).
+3. **Seller floor** — resolved: private, and must not leak through timing or response shape (Ruling 2).
+4. **P0-2 / P0-3** — resolved: both fixed and regression-proven; see §2.
+5. **Quantity > 1** — over-quantity is refused rather than partially priced.
+
+## 13b. Superseded — original questions
 
 1. **Inventory:** confirm Option B (reserve at checkout). A hold-on-acceptance would be a separate, approved change.
 2. **Automatic acceptance:** confirmed out of scope until separately approved. The column stays inert.

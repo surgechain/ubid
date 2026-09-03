@@ -182,9 +182,19 @@ P("5 TWO SellerOffers, one per seller", bool(offA) and bool(offB) and offA != of
   f"A={offA[:18]} B={offB[:18]}")
 
 def php(offer):
+    # The seller's listing price is a BASE price. A negotiated or promotional price
+    # carries the same offer_id rule, so a read without this filter returns both and
+    # 'the seller's price' stops being a single number.
     return sql(f"""select p.amount from price p join price_rule pr on pr.price_id=p.id
                     and pr.attribute='offer_id' and pr.value='{offer}' and pr.deleted_at is null
-                   where p.deleted_at is null and p.currency_code='php'""")
+                   where p.deleted_at is null and p.currency_code='php'
+                     and p.price_list_id is null""")
+
+def php_base_id(offer):
+    # the seller's OWN base price row: never a price-list (negotiated / promotional) price
+    return sql(f"""select p.id from price p join price_rule pr on pr.price_id=p.id
+                    and pr.attribute='offer_id' and pr.value='{offer}' and pr.deleted_at is null
+                   where p.deleted_at is null and p.currency_code='php' and p.price_list_id is null""")
 def stock(offer):
     return sql(f"""select il.stocked_quantity from offer_inventory_item oii
                     join inventory_level il on il.inventory_item_id=oii.inventory_item_id and il.deleted_at is null
@@ -195,12 +205,53 @@ P("5 TWO independent PHP prices", pA and pB and pA != pB, f"A=₱{pA} B=₱{pB}"
 qA, qB = stock(offA), stock(offB)
 P("5 TWO independent inventory positions", qA and qB and qA != qB, f"A={qA} B={qB}")
 
+# ------------------------------------------------- 3b. pricing isolation (P0-2 / P0-3)
+# A negotiated price (PriceProposal, ADR-005) lives in its OWN price list on the
+# SAME PriceSet as the seller's base price. Neither a Shopify sync nor a seller
+# price edit may read it as the listing price, overwrite it, or delete it. This
+# is the substrate Flash Deals will share, so it is asserted here.
+PL, PP, PRULE, LNK = f'plist_acc{ts}', f'price_acc{ts}', f'prule_acc{ts}', f'oolnk_acc{ts}'
+pset_acc = sql(f"select price_set_id from price where id='{php_base_id(offA)}'")
+sql(f"""insert into price_list (id,title,description,type,status,starts_at,ends_at,rules_count,created_at,updated_at)
+        values ('{PL}','acceptance negotiated','P0-2/P0-3 fixture','sale','active',
+                now()-interval '1 minute', now()+interval '2 hours',0,now(),now())""")
+sql(f"""insert into price (id,title,price_set_id,currency_code,amount,raw_amount,rules_count,price_list_id,created_at,updated_at)
+        values ('{PP}','negotiated','{pset_acc}','php',900,'{{"value":"900","precision":20}}'::jsonb,1,'{PL}',now(),now())""")
+sql(f"""insert into price_rule (id,price_id,attribute,value,operator,priority,created_at,updated_at)
+        values ('{PRULE}','{PP}','offer_id','{offA}','eq',0,now(),now())""")
+def negotiated():
+    return sql(f"select coalesce((select amount::text from price where id='{PP}' and deleted_at is null),'GONE')")
+P("5b negotiated price seeded on the seller's own PriceSet", negotiated() == '900', f"negotiated=₱{negotiated()}")
+
 # ---------------------------------------------------------------- 4. isolation of change
 ctl('variant', {'domain': SHOP_A, 'variantId': VID_A, 'price': '1999.00'})
 ctl('emit', {'domain': SHOP_A, 'topic': 'products/update', 'payload': {'id': PID_A}})
 got = wait_until(lambda: php(offA) if php(offA) not in (pA, '') else None)
 P("6 Shopify A price change affects only A",
   float(php(offA) or 0) == 1999.0 and php(offB) == pB, f"A ₱{pA}→₱{php(offA)}  B ₱{php(offB)} unchanged")
+
+# P0-2: the sync reads the seller's BASE price. A negotiated price carries the same
+# offer_id rule, so an unfiltered read treats it as the listing price and the sync
+# overwrites or deletes one of them.
+P("6b a Shopify sync leaves a negotiated price untouched", negotiated() == '900',
+  f"negotiated=₱{negotiated()} (expected ₱900)")
+P("6c the seller's base price is the one that synced", float(php(offA) or 0) == 1999.0,
+  f"base=₱{php(offA)}")
+
+# P0-3: a negotiated price that is offer-linked counts as 'owned' by the offer, and a
+# base-price edit that does not pass it back deletes it.
+sql(f"""insert into offer_offer_pricing_price (offer_id, price_id, id, created_at, updated_at)
+        values ('{offA}','{PP}','{LNK}',now(),now()) on conflict do nothing""")
+s_pe, d_pe = call('POST', f'/vendor/offers/{offA}',
+                  {'prices': [{'id': php_base_id(offA), 'amount': 1888, 'currency_code': 'php'}]},
+                  tok=tokA, sid=sidA)
+P("6d a linked negotiated price survives a seller base-price edit",
+  negotiated() == '900' and float(php(offA) or 0) == 1888.0,
+  f"http={s_pe} negotiated=₱{negotiated()} base=₱{php(offA)}")
+sql(f"delete from offer_offer_pricing_price where id='{LNK}'")
+# put the price back where the rest of the suite expects it
+call('POST', f'/vendor/offers/{offA}',
+     {'prices': [{'id': php_base_id(offA), 'amount': 1999, 'currency_code': 'php'}]}, tok=tokA, sid=sidA)
 
 ctl('variant', {'domain': SHOP_A, 'variantId': VID_A, 'inventoryQuantity': 2})
 ctl('emit', {'domain': SHOP_A, 'topic': 'inventory_levels/update', 'payload': {'inventory_item_id': IID_A}})
@@ -354,5 +405,11 @@ P("20 shop/redact erases the Shopify-side material",
   f"redacted={red} its_credential_live={sec} ref_cleared={ref_cleared}")
 P("20 uBid-native records survive the redaction", canon_after == 't' and offB_after == 't',
   f"canonical_product={canon_after} sellerB_offer={offB_after}")
+
+# the pricing-isolation fixture is test data: remove it so it cannot accumulate
+sql(f"delete from price_rule where id='{PRULE}'")
+sql(f"delete from price where id='{PP}'")
+sql(f"delete from price_list_rule where price_list_id='{PL}'")
+sql(f"delete from price_list where id='{PL}'")
 
 print(f"\nRESULT: {sum(R)}/{len(R)} passed")

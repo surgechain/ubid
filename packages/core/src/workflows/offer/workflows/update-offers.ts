@@ -82,6 +82,7 @@ export const updateOffersWorkflow: ReturnWorkflow<
         "prices.currency_code",
         "prices.min_quantity",
         "prices.max_quantity",
+        "prices.price_list_id",
         "prices.price_rules.attribute",
         "prices.price_rules.value",
       ],
@@ -172,12 +173,27 @@ export const updateOffersWorkflow: ReturnWorkflow<
             )
           }
 
-          // A graph row for an offer that has no prices yields a nullish
-          // entry rather than an empty list, and reading `.id` off it threw —
-          // so an offer whose price was lost could never be given one back.
+          /**
+           * A graph row for an offer that has no prices yields a nullish entry
+           * rather than an empty list, and reading `.id` off it threw — so an
+           * offer whose price was lost could never be given one back.
+           *
+           * Price-list prices are excluded deliberately. A negotiated price
+           * (ADR-005) or a promotional price may be linked to the offer, but it
+           * is not the seller's base price: counting it as "owned" here made a
+           * routine base-price edit delete it, because an edit naturally does
+           * not pass it back. Only base prices are owned by a base-price write.
+           */
           const ownedIds = new Set(
-            ((loaded.prices ?? []) as Array<{ id: string } | null | undefined>)
-              .filter((p): p is { id: string } => !!p?.id)
+            (
+              (loaded.prices ?? []) as Array<
+                { id: string; price_list_id?: string | null } | null | undefined
+              >
+            )
+              .filter(
+                (p): p is { id: string; price_list_id?: string | null } =>
+                  !!p?.id && !p.price_list_id,
+              )
               .map((p) => p.id),
           )
           const incomingIds = offer.prices
