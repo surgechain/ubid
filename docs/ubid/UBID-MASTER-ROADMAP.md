@@ -280,7 +280,7 @@ It answers: *"Before I buy this somewhere else, can uBid get me a better deal?"*
 ### C-9 · Flash Deals
 - **Status** `DESIGNED (UNVERIFIED — design not in this repository)`; buyer page live as an honest `ComingSoon` · **Engine** Comparison
 - **Evidence** Memory records the mechanic as `price_list` + `rules:{offer_id}`, re-proved 9/9. **No ADR in `docs/ubid/`.** Storefront `/flash-deals` is a `ComingSoon` page that already states the intended invariants; 8 `price_list` rows exist.
-- **Depends on** C-2, **C-12 (price history recorder)**
+- **Depends on** C-2, ~~C-12~~ ✅ **C-12 is now recording (2026-09-04)** — the strikethrough source exists
 - **Objective** Time-boxed seller-set prices that make competition visible.
 - **Success metric** Sell-through during a deal window versus the same offer outside it.
 - **Rulings required** **Commission**: commission bases on `item.subtotal` (`packages/core/src/modules/commission/service.ts:211`), so a flash price cuts uBid's take proportionally — a commercial decision. Also: precedence against Deal Check, and whether flash-priced offers can be bargained at all.
@@ -305,15 +305,46 @@ It answers: *"Before I buy this somewhere else, can uBid get me a better deal?"*
 - **Rulings required** Whether this becomes a primary landing surface.
 - **Do not cross** A saving shown must be a saving a buyer could actually take.
 
-### C-12 · Price history recorder
-- **Status** `NOT STARTED` — **blocking C-9** · **Engine** Comparison / Foundation
-- **Evidence** No recorder exists. Flagged in the Flash Deals design work as "start the recorder NOW" precisely because history cannot be back-filled.
+### C-12 · Price history recorder  ✅ **RUNNING IN PRODUCTION**
+- **Status** `RECORDING SINCE 2026-09-04` — no longer blocking C-9 · **Engine** Comparison / Foundation
+- **Evidence at close** `ubid_price_history` live in production with a
+  **BASELINE of 3,454 prices** (₱10.00 – ₱64,456.00) and **0 live prices
+  without a history row**. 26 assertions, **12/12 mutation controls killed**.
 - **Depends on** C-2
 - **Objective** Every price uBid ever showed is recorded, so any claim about a discount is backed by a price someone could have paid.
 - **Success metric** Any strikethrough or "was" price is reconstructible from recorded history.
 - **Rulings required** Retention period; whether history is buyer-visible.
 - **Do not cross** Never show a percentage uBid cannot back.
 - **Note** This is cheap now and impossible retroactively. Every day it is not running is history permanently lost.
+- **🔑🔑 Capture is a DATABASE TRIGGER, not application code.** There are ~10
+  price write paths across `packages/core` workflows and `apps/api`, and the
+  pricing module also writes on its own — this lane has already seen it delete
+  a seller's price by itself. An application-layer recorder would have missed
+  exactly the writes nobody remembered to instrument. A test writes to `price`
+  with **raw SQL** specifically to prove the trigger still captures it.
+- **🔑 Recording can never break selling.** The trigger swallows its own errors,
+  because a lost history row is a gap we can detect while a failed price write
+  is a seller who cannot trade. That trade is only acceptable because the gap
+  IS detectable — `findUnrecordedPrices` and `findDivergedPrices` exist for
+  exactly that, and both are proven in each direction (a positive control
+  asserts a healthy record reports clean, so a green reconciliation means
+  something).
+- **🔑🔑 A BASELINE may never back a discount claim.** The baseline records
+  where history *starts*; it is not a price anyone was observed being offered.
+  Using it as a "was" would assert knowledge of a period uBid has none of —
+  the one dishonest move this card exists to prevent. `substantiateDiscount`
+  refuses it explicitly, and a mutation removing that refusal is killed.
+- **🔑 Percentages round DOWN.** Overstating a discount by a rounding step is
+  the error that matters to a buyer and to a regulator.
+- **What it captures** create, update, soft-delete (Medusa's own mechanism),
+  hard delete, and moves onto a `price_list` — the Flash Deals mechanic. A write
+  that changed nothing a buyer could see is deliberately **not** recorded.
+- **⚖️ Two rulings still owed** — **retention period** and **whether history is
+  buyer-visible**. Neither blocks recording. Defaults are retain-everything and
+  not-buyer-visible, both reversible.
+- **⛔ What this does NOT do** it records prices; it does not yet compute an
+  *effective* price across price lists and rules at a point in time. C-9 will
+  need that, and it is a strictly additive read over data now being captured.
 
 ### C-13 · Future price comparison beyond uBid (off-marketplace)
 - **Status** `NOT STARTED` · **Engine** Comparison
