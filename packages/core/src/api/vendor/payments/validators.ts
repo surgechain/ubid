@@ -50,7 +50,9 @@ export type VendorCreatePaymentRefundType = z.infer<
 >
 export const VendorCreatePaymentRefund = z
   .object({
-    amount: z.number().optional(),
+    // Required. An omitted amount used to mean "refund the whole shared
+    // payment", which on a multi-seller cart meant another seller's money.
+    amount: z.number().positive(),
     refund_reason_id: z.string().optional(),
     note: z.string().optional(),
   })

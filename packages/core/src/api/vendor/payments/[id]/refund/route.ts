@@ -5,7 +5,11 @@ import {
 } from "@medusajs/framework/http"
 import { HttpTypes } from "@mercurjs/types"
 
-import { refetchPayment, validateSellerPayment } from "../../helpers"
+import { refetchPayment } from "../../helpers"
+import {
+  assertRefundWithinAuthority,
+  resolveSellerRefundAuthority,
+} from "../../refund-authority"
 import { VendorCreatePaymentRefundType } from "../../validators"
 
 export const POST = async (
@@ -15,7 +19,11 @@ export const POST = async (
   const sellerId = req.seller_context!.seller_id
   const { id } = req.params
 
-  await validateSellerPayment(req.scope, sellerId, id)
+  // Authority comes from the seller's own order, computed here. The body's
+  // amount is only a request; on a shared multi-seller payment it establishes
+  // nothing on its own.
+  const authority = await resolveSellerRefundAuthority(req.scope, sellerId, id)
+  assertRefundWithinAuthority(authority, req.validatedBody.amount)
 
   await refundPaymentWorkflow(req.scope).run({
     input: {

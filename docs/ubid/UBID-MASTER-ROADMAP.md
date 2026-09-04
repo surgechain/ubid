@@ -630,6 +630,59 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 - **Rulings required** Whether a formal review is scheduled before real payments (F-9).
 - **Do not cross** Price, authority and identity are resolved server-side from the record, never from the request.
 
+### The money-authority separation  🔒 **GOVERNING PRINCIPLE**
+
+Five lines, and every payment decision in uBid is checked against them. They are
+recorded here because each one was learned from a defect, not from a design
+session.
+
+| | authority |
+|---|---|
+| **Buyer payment** | uBid / platform. A seller never captures a shared payment. |
+| **Seller economic ownership** | the ledger. Not the provider, not the order total, not a dashboard. |
+| **Seller refund authority** | only their own economic allocation. |
+| **Seller payout entitlement** | derived from their ledger balance. |
+| **The provider** | moves money. It does not define our accounting truth. |
+
+The last line is the one that pays for the other four. A provider tells us money
+moved; it cannot tell us whose it was, because it never saw the split. The
+moment we let a provider's dashboard be the answer to "what do we owe this
+seller", we lose the ability to notice that it is wrong.
+
+### F-25 · Vendor capture authority on a shared payment  ✅ **RULED — CLOSED**
+- **Status** `CLOSED` · **Engine** Money
+- **Owner ruling** Seller-triggered capture of a shared marketplace payment is
+  **not permitted**. Capture authority is platform payment orchestration.
+- **What was wrong** `POST /vendor/payments/:id/capture` used the old
+  `validateSellerPayment` guard — which only checks the caller owns *one of the
+  shared cart's orders* — with `amount: z.number().optional()`. One seller could
+  capture a whole multi-seller cart, including another seller's portion.
+- **Fix** The route no longer captures anything. It refuses with an explanation
+  rather than 404ing, so an integrator learns *why* instead of concluding the
+  endpoint is missing.
+- **🔑 Why the amount was not simply capped** The provider operation captures the
+  SHARED payment. A capped amount would still be one seller causing the whole
+  cart's money to move — a smaller number applied to somebody else's payment.
+  Capping would have made the endpoint look scoped while leaving the authority
+  defect entirely intact.
+- **Platform capture is unchanged** via `POST /admin/payments/:id/capture` and
+  the webhook-driven `processPaymentWorkflow`.
+- **Deferred, not refused** If partial provider capture is ever proven to map
+  onto seller-specific economic ownership, that is a separate design.
+
+### F-26 · The docs describe a payout pipeline that does not exist  ⚠ **OPEN**
+- **Status** `DOCUMENTATION DEFECT` · **Engine** Money
+- **Evidence** `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` both describe a
+  capture-check job every 15 minutes, a daily payout job at 1 AM UTC, and a
+  `payout.requested` event with a subscriber. None of it exists: there is no
+  `jobs` directory in `packages/core/src`, no such event, and
+  `createPayoutWorkflow` has **zero production callers** — every reference is in
+  `integration-tests/`. All payout API routes are `GET`.
+- **Why it matters** A reader planning payouts would reasonably believe the
+  pipeline is built and only needs a provider. It is not built.
+- **Do not cross** Correct these two files when the payout trigger is built
+  (ADR-008 sequence step 5), not before — so the docs describe what shipped.
+
 ---
 
 # 5. Phase dependency map

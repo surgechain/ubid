@@ -228,25 +228,34 @@ Filipino buyers expect **GCash (≈76 M users) and Maya (≈47 M users)** first,
 then cards, online banking and QR Ph. E-wallet fees run roughly 1.5–2.5%;
 settlement is typically T+1 to T+3.
 
-### 5.1 Candidates
+### 5.1 Candidates — CORRECTED
 
-| | checkout | marketplace split | seller payouts | notes |
-|---|---|---|---|---|
-| **Xendit** (xenPlatform) | GCash, Maya, cards, banking, QR Ph | **yes** — sub-accounts, split rules, Platform Fee | **yes** — xenPayout / Payouts API to PH banks + e-wallets | sub-account KYC via API with webhook status events; aimed at marketplaces |
-| **PayMongo** | GCash, Maya, GrabPay, cards, QR Ph (30+ banks/e-wallets), BillEase | not a marketplace product | limited | best-documented API; strong QR Ph; ~1.5% QR Ph, ~3.125% + ₱13.39 cards |
-| **HitPay** | 50+ methods incl. GCash, Maya, QR Ph, InstaPay, PESONet, ShopeePay, GrabPay | no | payout API | SME-oriented, no monthly fee |
+An earlier draft of this document said PayMongo was "not a marketplace product".
+**That was wrong and is corrected here.** PayMongo now ships a Platforms
+product with sub-account onboarding, payment splitting, platform fees and
+merchant payouts. Both candidates stay open.
 
-### 5.2 Recommendation
+| | checkout | marketplace split | seller payouts |
+|---|---|---|---|
+| **Xendit** (xenPlatform) | GCash, Maya, cards, banking, QR Ph | merchant sub-accounts, split/routed payments, platform fees | xenPayout / Payouts API to PH banks + e-wallets |
+| **PayMongo** (Platforms) | GCash, Maya, cards, bank transfers, QR Ph (30+ banks/e-wallets) | sub-account onboarding, payment splitting, platform fees | merchant payouts |
 
-**Xendit as the primary candidate, because it is the only one of the three that
-addresses movements A *and* C**, and because its sub-account model maps onto
-uBid sellers. But the recommendation is deliberately **provider-shaped, not
-provider-locked**: the ledger in §4.3 is what makes the choice reversible.
+Both cover movements A and C. Neither is selected, and the comparison that
+decides it is commercial rather than technical: effective PH fee schedules,
+marketplace onboarding and KYC friction for small Filipino sellers, settlement
+timing, chargeback/dispute handling, and reconciliation exports.
 
-**Do not adopt the provider's split as the source of truth.** Use uBid's ledger
-as the book of record and reconcile against the provider (§8 step 7). If a
-provider's split rules are used, they become an *implementation* of a ledger
-entry, never a replacement for it.
+### 5.2 The architecture that makes the choice reversible
+
+Owner ruling: **prefer the architecture where a regulated provider holds and
+routes merchant balances through sub-accounts**, rather than uBid pooling seller
+cash. uBid keeps its own ledger regardless.
+
+That division is the point. Provider sub-accounts decide where the money
+physically sits; the ledger decides what uBid believes it owes. If those two
+ever disagree, the disagreement is the finding -- which is only possible if the
+book of record is ours. **A provider's split is an implementation of a ledger
+entry, never a replacement for one.**
 
 ### 5.3 ⚖️ A regulatory question that needs a human, not me
 

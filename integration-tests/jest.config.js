@@ -11,7 +11,9 @@ module.exports = {
     "node_modules[\\\\/].*core-flows[\\\\/]dist[\\\\/]cart[\\\\/].*\\.js$":
       "@mercurjs/core/patches/jest-transformer",
     "^.+\\.[jt]s$": [
-      "@swc/jest",
+      // Resolved from this config, not from rootDir: the unit run re-roots
+      // at the repo, where @swc/jest is not resolvable.
+      require.resolve("@swc/jest"),
       {
         jsc: {
           parser: { syntax: "typescript", decorators: true },
@@ -51,5 +53,7 @@ if (process.env.TEST_TYPE === "integration:http") {
   module.exports.rootDir = path.join(__dirname, "..")
   module.exports.testMatch = [
     "**/packages/core/src/**/__tests__/**/*.unit.spec.[jt]s",
+    // uBid's own libraries live in apps/api rather than the workspace packages.
+    "**/apps/api/src/**/__tests__/**/*.unit.spec.[jt]s",
   ]
 }

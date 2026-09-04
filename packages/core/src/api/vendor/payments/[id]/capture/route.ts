@@ -1,31 +1,21 @@
-import { capturePaymentWorkflow } from "@medusajs/core-flows"
 import {
   AuthenticatedMedusaRequest,
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { HttpTypes } from "@mercurjs/types"
 
-import { refetchPayment, validateSellerPayment } from "../../helpers"
-import { VendorCreatePaymentCaptureType } from "../../validators"
+import { assertSellerMayNotCapture } from "../../capture-authority"
 
+/**
+ * Retained deliberately rather than deleted.
+ *
+ * Removing the file would make this path 404, which reads as "no such endpoint"
+ * and tells an integrator nothing. A refusal that explains itself is the more
+ * honest answer, and it is what the F-25 negative controls assert against.
+ */
 export const POST = async (
-  req: AuthenticatedMedusaRequest<VendorCreatePaymentCaptureType>,
-  res: MedusaResponse<HttpTypes.VendorPaymentResponse>
+  req: AuthenticatedMedusaRequest,
+  _res: MedusaResponse<HttpTypes.VendorPaymentResponse>
 ) => {
-  const sellerId = req.seller_context!.seller_id
-  const { id } = req.params
-
-  await validateSellerPayment(req.scope, sellerId, id)
-
-  await capturePaymentWorkflow(req.scope).run({
-    input: {
-      payment_id: id,
-      captured_by: sellerId,
-      amount: req.validatedBody.amount,
-    },
-  })
-
-  const payment = await refetchPayment(req.scope, id, req.queryConfig.fields)
-
-  res.status(200).json({ payment })
+  assertSellerMayNotCapture(req.seller_context!.seller_id, req.params.id)
 }
