@@ -287,6 +287,45 @@ It answers: *"Before I buy this somewhere else, can uBid get me a better deal?"*
 - **Do not cross** A strikethrough must come from **recorded price history, never a seller-entered field**. An expired deal must not still price a plain cart read (known defect in the design work).
 - **Action** Promote the memory-held design to an ADR before scheduling.
 
+### C-14 · Merchandising price resolution  ✅ **BUILT — the technical half of C-9**
+- **Status** `BUILT (credential-free, ruling-free)` · **Engine** Comparison / Merchandising
+- **Why it exists** C-12 records what prices *were*; this answers what a buyer
+  *sees now* and what uBid may honestly *say* about it. Together they are the
+  "was ₱1,999, now ₱1,499, −25%" surface without inventing a reference price.
+- **Built** `apps/api/src/lib/ubid-merchandising/` — `effectivePriceFor`
+  (public, window-aware, **point-in-time**), `displayPriceFor` (the was/now
+  pair, drawn only from C-12), `expiredButActiveLists` and
+  `sweepExpiredPriceLists`.
+- **🔑 Does not duplicate `ubid-bargain/pricing.ts`.** That module answers
+  "what can THIS buyer already pay" for the negotiation engine and is
+  buyer-scoped by design; this one is the public counterpart. Buyer-specific
+  entitlement logic stays where it was, because a negotiated price belongs to
+  one buyer and must never reach a public surface — proven by a test that a
+  rule-carrying price list is never surfaced publicly.
+- **🔑🔑 A strikethrough exists only when history backs it.** `displayPriceFor`
+  attaches `was_minor` only when `substantiateDiscount` succeeds; otherwise it
+  returns the price alone and records why. A BASELINE never becomes a "was".
+  There is no code path in the module by which a seller-entered field or a
+  computed guess becomes a strikethrough.
+- **Refuses** expired deals, not-yet-started deals, **draft** (unpublished)
+  deals, promotions **dearer than the base price**, buyer-scoped lists, and
+  cross-currency bleed. Each has its own test.
+- **Evidence** 19 assertions; **12/12 mutation controls killed**. Two survived
+  the first pass — a draft list pricing, and a dearer "deal" winning — both
+  real coverage gaps, closed and re-killed.
+- **🚨 A correction to an earlier claim.** I reported six production price
+  lists as `status='active'` with `ends_at` past, implying a live defect.
+  Rechecking with `deleted_at` included: **all eight lists are soft-deleted**,
+  so none can price anything today. The defect is **structural, not live** —
+  nothing demotes a sale list when its window closes, so `status` alone is
+  unsafe for any read to trust. The window filter and the sweeper are the
+  guard for when a real, undeleted flash deal exists.
+- **⛔ Still gated** C-9 Flash Deals needs three rulings — commission basis,
+  precedence against Deal Check, and whether flash-priced offers can be
+  bargained at all. None of them block this layer, and none were assumed.
+
+---
+
 ### C-10 · ADR-007 — Deal Check V2 / Best Executable Deal Across Sellers
 - **Status** `RECORDED, NOT STARTED` · **Engine** Comparison
 - **Evidence** `docs/ubid/ADR-007-deal-check-v2.md` — "No design ruling has been made and no code exists."

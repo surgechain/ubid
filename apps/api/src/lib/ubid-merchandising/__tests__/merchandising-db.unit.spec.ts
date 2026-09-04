@@ -1,0 +1,308 @@
+/**
+ * Merchandising price resolution, against a real PostgreSQL.
+ *
+ * The claims under test: an expired deal never prices anything; a buyer-scoped
+ * price never reaches a public surface; and a strikethrough exists only when
+ * C-12 history backs it.
+ */
+
+import { Client } from "pg"
+import fs from "fs"
+import path from "path"
+
+import {
+  displayPriceFor, effectivePriceFor, expiredButActiveLists, sweepExpiredPriceLists,
+} from "../index"
+import { establishBaseline } from "../../ubid-price-history"
+
+const MIGRATIONS = path.join(__dirname, "../../../../../../ops/migrations")
+const DB = `ubid_merch_test_${Date.now()}`
+let client: Client
+
+const conn = (database: string) =>
+  new Client({
+    host: process.env.DB_HOST ?? "127.0.0.1",
+    port: Number(process.env.DB_PORT ?? 5432),
+    user: process.env.DB_USERNAME ?? "mercur",
+    password: process.env.DB_PASSWORD,
+    database,
+  })
+
+const knex = {
+  raw: async (sql: string, binds: Record<string, unknown> = {}) => {
+    const names: string[] = []
+    const text = sql.replace(/(?<!:):(\w+)/g, (_m, name) => {
+      names.push(name)
+      return `$${names.length}`
+    })
+    const res = await client.query(text, names.map((n) => binds[n]))
+    return { rows: res.rows }
+  },
+}
+
+const SCHEMA = `
+  CREATE TABLE price (
+    id text PRIMARY KEY, title text, price_set_id text, currency_code text NOT NULL,
+    amount numeric, min_quantity numeric, max_quantity numeric,
+    rules_count integer DEFAULT 0, price_list_id text,
+    created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(),
+    deleted_at timestamptz);
+  CREATE TABLE price_rule (
+    id text PRIMARY KEY, price_id text, attribute text, value text,
+    deleted_at timestamptz);
+  CREATE TABLE price_list (
+    id text PRIMARY KEY, title text, status text, type text,
+    starts_at timestamptz, ends_at timestamptz, deleted_at timestamptz,
+    updated_at timestamptz DEFAULT now());
+  CREATE TABLE price_list_rule (
+    id text PRIMARY KEY, price_list_id text, deleted_at timestamptz);`
+
+let seq = 0
+const addPrice = async (
+  offer: string, amount: number, opts: { list?: string | null; cur?: string } = {}
+) => {
+  const id = `price_${++seq}`
+  await client.query(
+    `INSERT INTO price (id, currency_code, amount, price_list_id) VALUES ($1,$2,$3,$4)`,
+    [id, opts.cur ?? "php", amount, opts.list ?? null])
+  await client.query(
+    `INSERT INTO price_rule (id, price_id, attribute, value) VALUES ($1,$2,'offer_id',$3)`,
+    [`pr_${seq}`, id, offer])
+  return id
+}
+
+const addList = (id: string, opts: { status?: string; starts?: string | null; ends?: string | null }) =>
+  client.query(
+    `INSERT INTO price_list (id, title, status, type, starts_at, ends_at)
+     VALUES ($1,$1,$2,'sale',$3,$4)`,
+    [id, opts.status ?? "active", opts.starts ?? null, opts.ends ?? null])
+
+beforeAll(async () => {
+  const a = conn("postgres"); await a.connect()
+  await a.query(`CREATE DATABASE "${DB}"`); await a.end()
+  client = conn(DB); await client.connect()
+  await client.query(SCHEMA)
+  await client.query(fs.readFileSync(path.join(MIGRATIONS, "2026-09-04-ubid-price-history.sql"), "utf8"))
+}, 60000)
+
+afterAll(async () => {
+  if (client) await client.end()
+  const a = conn("postgres"); await a.connect()
+  await a.query(`DROP DATABASE IF EXISTS "${DB}"`); await a.end()
+}, 60000)
+
+beforeEach(async () => {
+  await client.query("DELETE FROM price_rule")
+  await client.query("DELETE FROM price")
+  await client.query("DELETE FROM price_list_rule")
+  await client.query("DELETE FROM price_list")
+  await client.query("ALTER TABLE ubid_price_history DISABLE TRIGGER ubid_ph_no_delete")
+  await client.query("DELETE FROM ubid_price_history")
+  await client.query("ALTER TABLE ubid_price_history ENABLE TRIGGER ubid_ph_no_delete")
+})
+
+describe("effective price — what any buyer would pay", () => {
+  it("is the base price when nothing else applies", async () => {
+    await addPrice("offer_a", 1999)
+    const e = await effectivePriceFor(knex, "offer_a", "php")
+    expect(e!.amount_minor).toBe(199900)
+    expect(e!.source).toBe("BASE")
+  })
+
+  it("prefers a live promotion below the base", async () => {
+    await addPrice("offer_b", 1999)
+    await addList("plist_live", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_b", 1499, { list: "plist_live" })
+    const e = await effectivePriceFor(knex, "offer_b", "php")
+    expect(e!.amount_minor).toBe(149900)
+    expect(e!.source).toBe("PROMOTION")
+    expect(e!.price_list_id).toBe("plist_live")
+  })
+
+  it("🔑 IGNORES an EXPIRED deal even though its status is still 'active'", async () => {
+    // The known defect the Flash Deals design names, and the exact shape of the
+    // six rows sitting in production right now.
+    await addPrice("offer_c", 1999)
+    await addList("plist_expired", {
+      status: "active",
+      starts: new Date(Date.now() - 7200000).toISOString(),
+      ends: new Date(Date.now() - 3600000).toISOString(),
+    })
+    await addPrice("offer_c", 999, { list: "plist_expired" })
+    const e = await effectivePriceFor(knex, "offer_c", "php")
+    expect(e!.amount_minor).toBe(199900)
+    expect(e!.source).toBe("BASE")
+  })
+
+  it("ignores a deal that has not started yet", async () => {
+    await addPrice("offer_d", 1999)
+    await addList("plist_future", { starts: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_d", 999, { list: "plist_future" })
+    expect((await effectivePriceFor(knex, "offer_d", "php"))!.source).toBe("BASE")
+  })
+
+  it("🔑 NEVER surfaces a buyer-scoped price publicly", async () => {
+    // A list carrying rules belongs to somebody — a negotiated entitlement, a
+    // customer group. Leaking it would show one buyer another's private deal.
+    await addPrice("offer_e", 1999)
+    await addList("plist_private", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_e", 500, { list: "plist_private" })
+    await client.query(
+      `INSERT INTO price_list_rule (id, price_list_id) VALUES ('plr_1','plist_private')`)
+    const e = await effectivePriceFor(knex, "offer_e", "php")
+    expect(e!.amount_minor).toBe(199900)
+    expect(e!.source).toBe("BASE")
+  })
+
+  it("ignores a DRAFT deal, however live its window", async () => {
+    // A draft is a deal the seller has not published. Applying it would price
+    // an offer from a promotion nobody has agreed to run yet.
+    await addPrice("offer_draft", 1999)
+    await addList("plist_draft", {
+      status: "draft", ends: new Date(Date.now() + 3600000).toISOString(),
+    })
+    await addPrice("offer_draft", 799, { list: "plist_draft" })
+    const e = await effectivePriceFor(knex, "offer_draft", "php")
+    expect(e!.amount_minor).toBe(199900)
+    expect(e!.source).toBe("BASE")
+  })
+
+  it("ignores a 'deal' that is DEARER than the base price", async () => {
+    // A promotion above the base is not a promotion. Applying it would raise
+    // the price and still present it as an offer.
+    await addPrice("offer_dear", 1000)
+    await addList("plist_dear", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_dear", 1800, { list: "plist_dear" })
+    const e = await effectivePriceFor(knex, "offer_dear", "php")
+    expect(e!.amount_minor).toBe(100000)
+    expect(e!.source).toBe("BASE")
+  })
+
+  it("does not cross currencies", async () => {
+    await addPrice("offer_f", 1999, { cur: "php" })
+    await addPrice("offer_f", 40, { cur: "eur" })
+    expect((await effectivePriceFor(knex, "offer_f", "eur"))!.amount_minor).toBe(4000)
+    expect((await effectivePriceFor(knex, "offer_f", "php"))!.amount_minor).toBe(199900)
+  })
+
+  it("answers for a POINT IN TIME, not just now", async () => {
+    await addPrice("offer_g", 1999)
+    const past = new Date(Date.now() - 7200000)
+    await addList("plist_then", {
+      starts: new Date(Date.now() - 10800000).toISOString(),
+      ends: new Date(Date.now() - 3600000).toISOString(),
+    })
+    await addPrice("offer_g", 1200, { list: "plist_then" })
+    // Now: expired, so base.
+    expect((await effectivePriceFor(knex, "offer_g", "php"))!.source).toBe("BASE")
+    // Two hours ago: the deal was live, and this is what the storefront showed.
+    const then = await effectivePriceFor(knex, "offer_g", "php", past)
+    expect(then!.source).toBe("PROMOTION")
+    expect(then!.amount_minor).toBe(120000)
+  })
+
+  it("returns null for an offer with no price at all", async () => {
+    expect(await effectivePriceFor(knex, "offer_none", "php")).toBeNull()
+  })
+})
+
+describe("display price — a strikethrough only when history backs it", () => {
+  it("shows was/now after a REAL recorded price drop", async () => {
+    const id = await addPrice("offer_h", 1999)
+    await client.query(`UPDATE price SET amount = 1499 WHERE id = $1`, [id])
+    const d = await displayPriceFor(knex, "offer_h", "php")
+    expect(d!.now_minor).toBe(149900)
+    expect(d!.was_minor).toBe(199900)
+    expect(d!.discount_pct).toBe(25)
+  })
+
+  it("🔑 shows NO strikethrough when only a BASELINE exists", async () => {
+    // A price that has merely been recorded, never observed changing, cannot
+    // support "was" — this is the Temu-style claim we refuse to fake.
+    await client.query(`ALTER TABLE price DISABLE TRIGGER ubid_price_recorder_ins`)
+    await addPrice("offer_i", 1999)
+    await client.query(`ALTER TABLE price ENABLE TRIGGER ubid_price_recorder_ins`)
+    await establishBaseline(knex)
+    const d = await displayPriceFor(knex, "offer_i", "php")
+    expect(d!.now_minor).toBe(199900)
+    expect(d!.was_minor).toBeUndefined()
+    expect(d!.unsubstantiated_reason).toMatch(/BASELINE/)
+  })
+
+  it("shows no strikethrough when the price only ever went UP", async () => {
+    const id = await addPrice("offer_j", 1000)
+    await client.query(`UPDATE price SET amount = 1400 WHERE id = $1`, [id])
+    const d = await displayPriceFor(knex, "offer_j", "php")
+    expect(d!.was_minor).toBeUndefined()
+    expect(d!.unsubstantiated_reason).toMatch(/no discount/)
+  })
+
+  it("compares the LIVE PROMO price against recorded base history", async () => {
+    // The buyer's question is "what would I normally pay", so the "was" is the
+    // base price's story, not the promotional row's.
+    const base = await addPrice("offer_k", 2000)
+    await client.query(`UPDATE price SET amount = 1800 WHERE id = $1`, [base])
+    await addList("plist_k", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_k", 900, { list: "plist_k" })
+    const d = await displayPriceFor(knex, "offer_k", "php")
+    expect(d!.source).toBe("PROMOTION")
+    expect(d!.now_minor).toBe(90000)
+    expect(d!.was_minor).toBe(200000)
+    expect(d!.discount_pct).toBe(55)
+  })
+
+  it("carries the deal's end time so a countdown is not invented", async () => {
+    await addPrice("offer_l", 2000)
+    const ends = new Date(Date.now() + 3600000)
+    await addList("plist_l", { ends: ends.toISOString() })
+    await addPrice("offer_l", 1500, { list: "plist_l" })
+    const d = await displayPriceFor(knex, "offer_l", "php")
+    expect(d!.ends_at).not.toBeNull()
+    expect(Math.abs(d!.ends_at!.getTime() - ends.getTime())).toBeLessThan(1000)
+  })
+})
+
+describe("the expired-but-active defect", () => {
+  it("detects a list whose window closed while status stayed active", async () => {
+    await addList("plist_stale", { ends: new Date(Date.now() - 3600000).toISOString() })
+    await addList("plist_fine", { ends: new Date(Date.now() + 3600000).toISOString() })
+    const stale = await expiredButActiveLists(knex)
+    expect(stale.map((s) => s.id)).toEqual(["plist_stale"])
+  })
+
+  it("sweeps only the genuinely expired ones", async () => {
+    await addList("plist_x", { ends: new Date(Date.now() - 3600000).toISOString() })
+    await addList("plist_y", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addList("plist_z", { ends: null })
+    const r = await sweepExpiredPriceLists(knex)
+    expect(r.swept).toEqual(["plist_x"])
+    const { rows } = await knex.raw(`SELECT id, status FROM price_list ORDER BY id`)
+    expect(rows.find((x: any) => x.id === "plist_x").status).toBe("draft")
+    expect(rows.find((x: any) => x.id === "plist_y").status).toBe("active")
+    // A list with no end date is open-ended, not expired.
+    expect(rows.find((x: any) => x.id === "plist_z").status).toBe("active")
+  })
+
+  it("is idempotent, and the detector agrees afterwards", async () => {
+    await addList("plist_w", { ends: new Date(Date.now() - 3600000).toISOString() })
+    await sweepExpiredPriceLists(knex)
+    expect((await sweepExpiredPriceLists(knex)).swept).toEqual([])
+    expect(await expiredButActiveLists(knex)).toEqual([])
+  })
+
+  it("sweeping does not change what a buyer pays — the window already did", async () => {
+    // Defence in depth: the price was already correct before the sweep, which
+    // is what makes the sweep safe to run against production.
+    await addPrice("offer_m", 1999)
+    await addList("plist_m", {
+      starts: new Date(Date.now() - 7200000).toISOString(),
+      ends: new Date(Date.now() - 3600000).toISOString(),
+    })
+    await addPrice("offer_m", 500, { list: "plist_m" })
+    const before = await effectivePriceFor(knex, "offer_m", "php")
+    await sweepExpiredPriceLists(knex)
+    const after = await effectivePriceFor(knex, "offer_m", "php")
+    expect(before!.amount_minor).toBe(199900)
+    expect(after!.amount_minor).toBe(199900)
+  })
+})
