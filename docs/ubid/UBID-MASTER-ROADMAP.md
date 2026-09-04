@@ -517,14 +517,97 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 - **Rulings required** Who may review; moderation; whether reviews affect ranking or Deal Check.
 - **Do not cross** Reviews must attach to verified purchases.
 
-### F-13 · Logistics / fulfillment
-- **Status** `BUILT (manual provider) — UNPROVEN` · **Engine** Foundation
-- **Evidence** `fulfillment_provider` = `manual_manual`; **0 fulfillments, 0 returns** ever recorded.
-- **Depends on** F-6
+### F-13 · Logistics / fulfillment  ▶ **LANE OPEN — ADR-010**
+- **Status** `PLUMBING EXISTS · NOTHING SHIPPABLE` · **Engine** Foundation
+- **Evidence** `fulfillment_provider` = `manual_manual`; **0 fulfillments, 0
+  returns** across **111 orders** that all selected a shipping method.
+- **Audited 2026-09-04 (ADR-010).** Mercur already provides the entire
+  fulfillment data model — seller-scoped fulfillment sets, service zones,
+  shipping options and rules, fulfillment/shipment/return routes, and Seller
+  Center + storefront UI. **uBid needs no fulfillment plumbing of its own.**
+  What it lacks is a carrier, an origin address, and shippable product data.
+- **🔑 Structural fact the lane rests on** `order_order_seller_seller` =
+  111 links / 111 orders / **0 orders spanning two sellers**. A multi-seller
+  cart is *already* split one order per seller, so per-seller shipments are the
+  natural unit — the same structure the payments allocation loader uses.
+- **Depends on** F-6 · spawns **F-30, F-31, F-32**
 - **Objective** The item actually arrives.
 - **Success metric** One real delivery and one real return completed.
-- **Rulings required** PH courier integrations; who pays shipping; return policy.
+- **Rulings required** COD authority (§6.1 of ADR-010 — a second settlement path
+  into the ledger); who pays shipping; reweigh liability; whether the payout
+  hold clock starts at DELIVERED; failed-delivery policy; return policy.
 - **Do not cross** A marketplace promise about delivery must be one uBid can keep.
+
+---
+
+### F-30 · No product is shippable — zero weight, zero dimensions  🚨🚨 **OPEN — blocks every carrier**
+- **Status** `HARD BLOCKER · CREDENTIAL-FREE` · **Engine** Logistics
+- **Evidence** `product_variant`: **307 total · weight 0 · length 0 · width 0 ·
+  height 0**. Not "some missing" — not one variant of 307 has any of the four.
+- **Why it matters** Every carrier prices on chargeable weight (the greater of
+  actual and volumetric). A rate call today can only be made by **inventing a
+  weight**, and an invented weight produces a quote the carrier will not honour:
+  the courier reweighs at pickup and someone eats the difference. Blocks
+  quoting, booking and COD alike.
+- **Owed** Weight/dims for 307 variants, an import path that requires them, and
+  a publish-time gate: a variant with no weight cannot be published to a
+  carrier-rated shipping option.
+- **🔑 Not J&T work.** This blocks LBC, Ninja Van and 2GO identically. It is
+  catalogue data, and it is the largest item in the lane.
+
+---
+
+### F-31 · There is no Philippine origin address anywhere  🚨🚨 **OPEN — blocks every carrier**
+- **Status** `HARD BLOCKER · CREDENTIAL-FREE` · **Engine** Logistics
+- **Evidence** The `seller` table has **no address columns** (23 columns
+  audited — name, handle, email, logo, currency_code, status, phone, … and no
+  street/city/province/postal). The only addresses in the system are 6 stock
+  locations: Berlin DE, Amsterdam NL, Munich DE, Paris FR, Madrid ES, and one
+  empty `probe-loc`.
+- **Why it matters** A waybill needs a real, serviceable pickup address with a
+  contact name and phone. uBid cannot produce one for any seller, so **no
+  carrier integration can be booked** however good the adapter is.
+- **Owed** `ubid_seller_pickup_address` with the **4-level PH address model
+  (region / province / city / barangay)**, Seller Center UI, serviceability
+  check. Deliberately not columns on `seller`: a seller may ship from several
+  origins later, and one-address-per-seller would have to be undone.
+
+---
+
+### F-32 · The catalogue is European demo data wearing a PH storefront  🚨 **OPEN**
+- **Status** `DATA REALITY` · **Engine** Supply
+- **Evidence** All 5 operational sellers are `currency_code = eur` (Sole
+  Society, Kickz Corner, Trailhead Outfitters, Urban Step, Peak & Pace) with
+  European warehouses. Buyers have shipped to `de` (138) and `ph` (84).
+  PH *is* serviceable — 5 of 40 geo zones are `ph`, one per seller.
+- **Why it matters for shipping** A PH carrier lane proven against sellers in
+  Berlin and Madrid proves nothing about PH domestic delivery. This is the same
+  finding the catalogue lane already carries (footwear-only, seeded), seen from
+  the logistics side.
+- **⛔ Not repaired here** — recorded so the shipping lane is not mistaken for
+  proof of a Philippine supply base.
+
+---
+
+### F-33 · Shipping has never been exercised  ⚠️ **OPEN**
+- **Status** `UNPROVEN PATH` · **Engine** Logistics
+- **Evidence** orders 111 · `order_shipping_method` 111 · **fulfillment 0 ·
+  return 0**. Every order picked a method; not one was fulfilled. Exactly two
+  prices exist — `Express Shipping` at 10 (×69) and at 560 (×42) — all
+  `price_type = flat`, all `provider_id = manual_manual`.
+- **Owed** The fulfillment → shipment → delivered → return path exercised end to
+  end, first against a mock carrier (credential-free), then against a real one.
+
+---
+
+### F-34 · No fulfillment module block in `medusa-config.ts`  ⚠️ **OPEN**
+- **Status** `CONFIG` · **Engine** Logistics
+- **Evidence** `grep -c fulfillment apps/api/medusa-config.ts` → **0**. The
+  default module and its `manual` provider run implicitly.
+- **Why it matters** Registering a carrier is a config change — and that same
+  change is where a carrier could be accidentally enabled in production. It must
+  be gated on credentials and **fail closed when they are absent**, the rule
+  already affirmed for the payments callback token.
 
 ### F-14 · Buyer protection
 - **Status** `NOT STARTED` · **Engine** Foundation
@@ -696,7 +779,13 @@ from `api.xendit.co` was a misread — `GET /` has no route, so Cloudflare refus
 it; a real path (`/balance`) returns `401`, which is the request arriving and
 being asked for credentials.
 
-**⛔ While waiting:** do not start Philippine shipping, do not add marketplace
+**▶ Lane change 2026-09-04:** the owner ruled that the parked Xendit proof does
+not block roadmap work independent of live payments. **Philippine Shipping &
+Fulfillment (F-13 / ADR-010) is now the active lane.** Payments stays parked
+here at `ae0a087a` and is not to be discussed further until Xendit access
+exists.
+
+**⛔ While waiting:** do not add marketplace
 features, do not redesign payments, and do not repair unrelated historical
 findings (see F-27/F-28/F-29 and the audit note in §4). Stage 1 Payments is
 **NOT CLOSED** — there is no end-to-end money proof yet.
