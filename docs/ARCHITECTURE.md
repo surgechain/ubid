@@ -61,7 +61,7 @@ The Medusa plugin that holds all marketplace business logic. Wired into the API 
 - **Modules** (`src/modules/`): `seller` (registration, profiles, members, order groups), `commission` (rates, rules, calculation), `offer` (seller listings against master products), `payout` (accounts, onboarding, payouts), `product-attribute` (typed attribute catalog), `product-edit` (product change-request pipeline), `order-group`, `media`, `custom-fields`, `inventory-item`, `stock-location`, `shipping-profile`, `shipping-option`, `price-list`, `promotion`, `campaign`.
 - **Workflows** (`src/workflows/`): 22+ workflow groups for seller lifecycle (create / approve / suspend), member invites, commissions, payouts, multi-vendor cart and order split, offers, product change-requests, fulfilment. Workflows support compensation (automatic rollback on failure) and expose hooks as extension points; steps return `StepResponse` and compose into a `WorkflowResponse`.
 - **Modules never reference each other directly** — cross-module communication happens only through **links** and **workflows**. Links are relationships defined separately (e.g. `product-seller-link`, `offer-product-link`, `offer-variant-link`, `order-group-order-link`); dozens of them wire the marketplace layer into the commerce layer.
-- **Scheduled jobs + subscribers**: jobs run on intervals (e.g. payout capture-check every 15 min, daily payouts at 1 AM UTC) and emit events; subscribers listen and fire async side effects (notifications, webhook calls, payout transfers).
+- **Scheduled jobs + subscribers**: subscribers do the work and jobs are the safety net. uBid's money path is event-driven — a verified provider webhook is made durable, acknowledged, and posted by a subscriber — while `ubid-payment-sweep` re-posts stranded events on an interval. There is no capture poll and no nightly payout job.
 - **API routes** (`src/api/`): `admin/*` (marketplace operator), `vendor/*` (seller-scoped), plus hooks, middlewares, query configs, and validators.
 - **Auth/RBAC**: `withMercur()` auto-registers a roles module so vendor scoping works out of the box.
 
@@ -124,7 +124,7 @@ Stripe Connect implementation for the `payout` module: creates connected account
 - **Product Change** — an immutable record in the product change-request pipeline (`product-edit` module). Captures every product edit as typed actions (`UPDATE`, `VARIANT_*`, `ATTRIBUTE_*`, `STATUS_CHANGE`, `PRODUCT_ADD/DELETE`); status `pending` → `confirmed` / `declined` / `canceled` / `requires_action`. Low-risk edits auto-confirm.
 - **Order-Group** — wrapper that lets a single customer cart contain items from multiple sellers. On placement, the cart is split into per-seller orders linked to a parent group. Has a serial `display_id`, read-only `cart_id`, and query-time computed `seller_count` / `total`.
 - **Commission** — fee structure applied during order placement, deducted from payouts. Rules match across `product` / `product_type` / `product_collection` / `product_category` / `seller`; most-specific wins (AND across dimensions, OR within), ties to oldest. Fixed rates support per-currency amounts; only the global rate may include shipping. Arithmetic uses BigNumber.
-- **Payout** — settlement to a seller's connected account (default provider: Stripe Connect). Account lifecycle `PENDING` → `ACTIVE` ↔ `RESTRICTED` / → `REJECTED`, driven by provider webhooks; each account has an onboarding record with provider `data`. Payout transfer is automated via a daily job (1 AM UTC) emitting `payout.requested` + a subscriber running `createPayoutWorkflow`.
+- **Payout** — settlement to a seller's provider account. In uBid the amount comes from the **ledger balance**, never recomputed from an order, and is gated by `ubid_seller_provider_account`: onboarding COMPLETED, KYC VERIFIED and payouts enabled by the provider. The hold (`PAYOUT_PENDING`) is written before any transfer is requested, so a crash between the two cannot pay twice. Upstream Mercur's `payout` module and its Stripe Connect provider remain in the tree but are **not wired into the uBid API**.
 - **Product Attributes** — an operator-managed, typed attribute catalog (`multi_select`, `single_select`, `text`, `unit`, `toggle`). A `multi_select` axis attribute (`is_variant_axis`) maps to a native Medusa `ProductOption` and generates variants; `is_filterable` exposes it as a storefront filter.
 - **Blocks** — feature packages distributed as **source code** (not npm packages): the CLI copies files into the project so you own them. Discovered via `blocks.json`, added with `mercurjs add`, updated via `mercurjs diff` + `--overwrite`.
 
@@ -162,7 +162,8 @@ Storefront cart contains offers from sellers A and B
     -> calculate commission lines per seller (rule matching + specificity)
     -> split payment proportionally across seller orders
     -> credit each seller order to its payout account (after commission)
-    -> later: daily job emits payout.requested -> subscriber transfers via provider
+    -> later: verified provider webhook -> inbox -> subscriber posts to the uBid ledger
+    -> payout drawn from ledger balance once the seller is provider-eligible
 ```
 
 ## Extension Points

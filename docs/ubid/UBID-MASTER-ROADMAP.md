@@ -699,7 +699,7 @@ seller", we lose the ability to notice that it is wrong.
 - **Deferred, not refused** If partial provider capture is ever proven to map
   onto seller-specific economic ownership, that is a separate design.
 
-### F-26 · The docs describe a payout pipeline that does not exist  ⚖️ **RESOLVED IN DESIGN — doc fix pending**
+### F-26 · The docs described a payout pipeline that did not exist  ✅ **CLOSED**
 - **Status** `DOCUMENTATION DEFECT` · **Engine** Money
 - **Evidence** `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` both describe a
   capture-check job every 15 minutes, a daily payout job at 1 AM UTC, and a
@@ -718,9 +718,20 @@ seller", we lose the ability to notice that it is wrong.
   **never retries an event it marked Timeout**, so the sweep is a safety net
   over a push pipeline, not the pipeline itself. Payout cadence is a business
   decision, not a 1 AM cron.
-- **Do not cross** `PRODUCT.md` and `ARCHITECTURE.md` are corrected **after**
-  the trigger ships, so they describe what exists. Writing cron jobs to make
-  stale documentation true would be building the wrong system to satisfy a
+- **Closed** The real trigger shipped (`c9df9da3`, `d223b281`), so the docs were
+  corrected to describe it rather than the reverse. `PRODUCT.md` and
+  `ARCHITECTURE.md` now carry **0** occurrences of "capture-check",
+  "1 AM UTC" or "payout.requested" — verified by grep, not by reading.
+- **What they say now** Posting is event-driven from a verified provider
+  webhook; `ubid-payment-sweep` is a reconciliation safety net, not a capture
+  poll; payout amounts come from ledger balance and are gated on provider
+  onboarding/KYC. Upstream Mercur's `payout` module and Stripe Connect provider
+  remain in the tree and are noted as **not wired into the uBid API**, which was
+  the other half of what made the old text misleading.
+- **🔑 The lesson worth keeping** The fix was to change the documentation, not to
+  build the jobs it described. Implementing a 15-minute capture poll would have
+  duplicated what the webhook already reports and invited the double-posting the
+  idempotency keys exist to prevent — building the wrong system to satisfy a
   sentence.
 
 ---
