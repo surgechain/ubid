@@ -659,6 +659,48 @@ remainder, and ledger UPDATE and DELETE both raise.
 integration appears to need one relaxed, that is a finding about the provider or
 the integration design — report it rather than loosening the core.
 
+### 📍 Stage 1 Payments — CURRENT STOP POINT
+
+The lane is **waiting at the Xendit sandbox boundary**, not stalled and not
+closed. Every step that can be proven without provider credentials is done.
+
+| Commit | What it added | State |
+|---|---|---|
+| `f83e9e7d` | Financial core — ledger, allocation, refund/capture/payout authority | 🔒 **FROZEN BASELINE** |
+| `c9df9da3` | Provider-event infrastructure — inbox, signature verification, webhook, posting worker, reconciliation | ✅ accepted |
+| `d223b281` | Production allocation loader + the real posting trigger | ✅ accepted |
+| `5e17eadb` | Seller provider/KYC eligibility, Xendit adapter boundary, F-26 closed | ✅ accepted — **named by the owner as the credential-independent checkpoint** |
+| `231fcfbd` | Configurable payout hold (`UBID_PAYOUT_HOLD_HOURS`) + owner rulings recorded | ✅ **current tip** |
+
+**On the checkpoint name:** the owner's direction named `5e17eadb`. The tip is
+`231fcfbd`, one commit later — it implements the payout hold, which had *already
+been ruled configurable* but was **not implemented at the time `5e17eadb` was
+reported as "credential-independent work exhausted."** That report was wrong on
+that point; every capture landed immediately `AVAILABLE`. `231fcfbd` is
+therefore the state to preserve, and it is a superset of `5e17eadb`, not a
+divergence from it.
+
+**Cumulative evidence at the stop point** — 160 unit assertions across 14
+suites, **42/42 mutation controls killed** with none surviving, 0 new lint
+errors, all three ledger tables present in production with **0 rows**. No
+provider connected; no money has moved.
+
+**⛔ Blocked on, and only on:**
+1. Xendit sandbox/test account with xenPlatform (managed sub-accounts) enabled
+2. `XENDIT_SECRET_KEY` + `XENDIT_CALLBACK_TOKEN`
+3. Webhook registered at `https://ubid.surgechain.io/ubid/payments/webhook/xendit`
+4. Optionally `XENDIT_SPLIT_RULE_ID`, once the production commission rate is ruled
+
+**Not a blocker:** network egress to Xendit works. An earlier report of a `403`
+from `api.xendit.co` was a misread — `GET /` has no route, so Cloudflare refuses
+it; a real path (`/balance`) returns `401`, which is the request arriving and
+being asked for credentials.
+
+**⛔ While waiting:** do not start Philippine shipping, do not add marketplace
+features, do not redesign payments, and do not repair unrelated historical
+findings (see F-27/F-28/F-29 and the audit note in §4). Stage 1 Payments is
+**NOT CLOSED** — there is no end-to-end money proof yet.
+
 ### ⚖️ Stage 1 Payments — owner rulings on record
 
 Recorded here because three of them were previously listed as "still owed" in a
@@ -754,6 +796,109 @@ seller", we lose the ability to notice that it is wrong.
   duplicated what the webhook already reports and invited the double-posting the
   idempotency keys exist to prevent — building the wrong system to satisfy a
   sentence.
+
+---
+
+### F-27 · Add-to-cart returned 500 on `calculated_amount`  ⚠️ **OPEN — pre-launch regression item**
+- **Status** `HISTORICAL — NOT REPRODUCED SINCE` · **Engine** Checkout
+- **Evidence** `/var/log/mercur-api.log`, read-only audit 2026-09-04 07:1x UTC.
+  Two `level:error` entries, message
+  `Cannot read properties of undefined (reading 'calculated_amount')`, each
+  paired with a `status:500` on `POST /store/carts/{id}/line-items`:
+  - `cart_01M1MRHNF7PJHW6M39GJ07EF77` — **2026-09-03 23:09:31 UTC**
+  - `cart_01M1MSHDHARBJFYD8MW00EEH6T` — **2026-09-03 23:26:51 UTC**
+
+  These are the **most recent application errors in the file**. Separately,
+  `nginx/ubid.access.log` shows three carts each rejecting `line-items` with
+  `400` seven times (`…9SP39Q`, `…3FWWF1`, `…J6EQM2`) — a different status, but
+  the same endpoint, so it is recorded here rather than assumed unrelated.
+- **Why it matters** Add-to-cart is the narrowest point in the funnel: a buyer
+  who cannot add an item never reaches payment, so no amount of proven payment
+  machinery is reachable behind it. `calculated_amount` is a **priced** field,
+  which puts this in the neighbourhood of the price-list/promotion path that
+  Deal Check and Flash Deals both write to — an undefined price object, not an
+  arithmetic fault.
+- **Not repaired now, deliberately** No occurrence in the ~8 hours before the
+  audit, and Stage 1 Payments is the authorized lane. Repairing an unreproduced
+  historical checkout fault would be scope expansion, and a fix with no failing
+  case to prove it is a guess.
+- **Owed before launch** A regression check that reproduces the failing
+  add-to-cart shape (most likely a variant whose price object is absent for the
+  cart's region/currency) and a test that fails without the fix. ⛔ Do not
+  attempt this inside the payments lane.
+
+---
+
+### F-28 · `POST /vendor/payout-accounts` returned 500  📌 **RECORDED — not on the Xendit path**
+- **Status** `HISTORICAL · UPSTREAM PATH` · **Engine** Money
+- **Evidence** `/var/log/mercur-api.log`, one `level:error` at
+  **2026-09-02 12:13:37 UTC**:
+  `Value for PayoutAccount.data is required, 'undefined' found`, entity
+  `PayoutAccount { id: 'pacc_01M1H0KZGGB8TEP81MM…K', status: 'pending', … }`,
+  paired with `status:500` on `POST /vendor/payout-accounts`.
+- **What it is** Upstream Mercur's own `payout` module — the same one F-26
+  established is **not wired into the uBid API** (`createPayoutWorkflow` has
+  zero production callers; every reference is in `integration-tests/`). The
+  failure is that the module requires a provider-supplied `data` blob that
+  nothing populates, because no payout provider is connected.
+- **⛔ Ruling — do not repair** ADR-009's architecture does not route seller
+  payouts through this module. uBid's payout authority is the frozen ledger
+  (`payout.ts`, balance-bounded, hold placed before transfer) gated by
+  `ubid_seller_provider_account` eligibility, with the provider performing the
+  transfer. Fixing `PayoutAccount.data` would harden a path we intend not to
+  use, and would leave two payout mechanisms in the tree — the exact ambiguity
+  the money-authority separation exists to prevent.
+- **Reopen only if** the final Xendit implementation turns out to depend on
+  upstream `PayoutAccount` records. It currently does not.
+
+---
+
+### F-29 · Storefront runs `next start` against an `output: standalone` build  🧹 **OPEN — operations hygiene**
+- **Status** `DEPLOYMENT HYGIENE` · **Engine** Ops
+- **Evidence** `/var/log/mercur-storefront.err.log` (last written
+  **2026-09-04 00:14 UTC**, stale — the storefront has logged nothing since):
+  - `⚠ "next start" does not work with "output: standalone" configuration.`
+    `Use "node .next/standalone/server.js" instead.`
+  - `⚠ Next.js inferred your workspace root … We detected multiple lockfiles`
+    — `/home/administrator/bun.lock` selected over `/home/administrator/mercur/bun.lock`.
+  - One `⨯ [TypeError: fetch failed] … code: 'ETIMEDOUT'`.
+- **Why it matters** The service is running, so this is not an outage. But the
+  build mode and the start command disagree, which means what production serves
+  is not what the standalone build produced — a class of defect that stays
+  invisible until a deploy behaves differently from a local run. The
+  lockfile-root ambiguity is the same hazard one level down: a stray lockfile in
+  `$HOME` silently redefines the workspace root for tracing.
+- **Owed** Either drop `output: standalone` or start via
+  `node .next/standalone/server.js`; remove or relocate the stray `$HOME`
+  lockfile. ⛔ Operations backlog — **not** a Stage 1 Payments task.
+
+---
+
+### Audit note · what was deliberately NOT recorded
+The same read-only log audit (2026-09-04) surfaced several things that are
+**not defects and must not become work items**, written down so they are not
+rediscovered and investigated a second time:
+- **6,303 × `401` on `/store/customers/me`** — the storefront's logged-in check
+  on every page for anonymous visitors. Expected, not an error. Chatty (29% of
+  all requests), and that is all.
+- **9 × `502`, all within 00:46:34–00:46:40 UTC on 2026-09-04** — the six
+  seconds of the API restart. No persistent 502 condition exists.
+- **895 × `404`** — internet background scanning: `/.git/config`,
+  `/owa/auth/logon.aspx`, `/dana-na/`, `/global-protect/login.esp`,
+  `wp-content` probes, and one `CONNECT /CSCOSSLC/tunnel` proxy-abuse attempt,
+  refused. One genuine app 404 (`/vendor/bargaining-mandate` ×3).
+- **nginx `[crit] SSL_do_handshake() failed … bad key share`** — clients
+  offering unsupported key shares. Not a certificate fault.
+- **179 × `Error starting server: Cannot find module '@medusajs/core-flows'`**
+  and 5 × `Cannot find module …/ubid-shopify/sync` — a startup crash loop that
+  **stopped at 2026-09-03 02:49 UTC** and import-commit failures that stopped
+  2026-09-03 13:03 UTC, both from the Shopify lane's build/ship boundary already
+  recorded in that lane. Not reopened here.
+- **224 warnings** are one line: `[Workflow-engine-redis] url is deprecated`.
+
+**State at audit:** last hour 20 requests — 12 × 401, 6 × 200, 2 × 301, **zero
+errors**; last application error 2026-09-03 23:26 UTC. Nothing in the logs
+justifies changing the roadmap.
 
 ---
 
