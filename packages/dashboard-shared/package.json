@@ -62,7 +62,7 @@
     "zod": "4.4.3"
   },
   "devDependencies": {
-    "@medusajs/types": "2.18.0",
+    "@medusajs/types": "2.19.0",
     "@mercurjs/core": "2.3.4-canary.0",
     "@mercurjs/dashboard-sdk": "2.3.4-canary.0",
     "@mercurjs/types": "2.3.4-canary.0",
