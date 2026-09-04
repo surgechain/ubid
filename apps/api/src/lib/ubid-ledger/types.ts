@@ -38,6 +38,8 @@ export type LedgerEntryInput = {
    */
   idempotency_key: string
   state?: LedgerState
+  /** When a PENDING entry becomes withdrawable. Required for PENDING. */
+  available_at?: string | null
   reverses_entry_id?: string | null
   reason?: string | null
   metadata?: Record<string, unknown>

@@ -22,6 +22,37 @@ import type { OrderGroupAllocation } from "./types"
 export class LedgerRuleError extends Error {}
 
 /**
+ * How long a seller's earnings are held before they may be withdrawn.
+ *
+ * Configurable by owner ruling and currently defaulting to none, so behaviour
+ * is unchanged until someone sets it deliberately. Reading it per call rather
+ * than caching means a change takes effect on the next capture instead of the
+ * next deploy — and because availability is a timestamp on the entry, altering
+ * it can never retroactively re-hold money already released.
+ */
+export const holdHours = (env: Record<string, string | undefined> = process.env): number => {
+  const raw = env.UBID_PAYOUT_HOLD_HOURS
+  if (raw === undefined || raw === "") {
+    return 0
+  }
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n < 0) {
+    // A malformed hold must not silently become "no hold": that would release
+    // funds early because of a typo.
+    throw new LedgerRuleError(`UBID_PAYOUT_HOLD_HOURS is not a non-negative number: '${raw}'`)
+  }
+  return n
+}
+
+const holdFields = (hours: number): { state?: "PENDING"; available_at?: string } =>
+  hours > 0
+    ? {
+        state: "PENDING",
+        available_at: new Date(Date.now() + hours * 3600_000).toISOString(),
+      }
+    : {}
+
+/**
  * Record a confirmed capture. Called from the capture path, never from
  * authorisation: money that has not moved must not appear in the book.
  *
@@ -31,11 +62,16 @@ export class LedgerRuleError extends Error {}
 export const recordCapture = async (
   knex: any,
   allocation: OrderGroupAllocation,
-  captureId: string
+  captureId: string,
+  hours: number = holdHours()
 ): Promise<LedgerEntry[]> => {
   if (!captureId) {
     throw new LedgerRuleError("A capture must carry a provider capture id to be idempotent")
   }
+
+  // The hold applies to what the seller EARNS. Commission is uBid's and is
+  // debited immediately; holding it would misstate what the seller owes.
+  const held = holdFields(hours)
 
   const common = {
     order_group_id: allocation.order_group_id,
@@ -59,6 +95,7 @@ export const recordCapture = async (
     if (s.gross_minor !== 0) {
       entries.push({
         ...common,
+        ...held,
         kind: "SELLER_GROSS",
         seller_id: s.seller_id,
         order_id: s.order_id,
@@ -69,6 +106,7 @@ export const recordCapture = async (
     if (s.shipping_minor !== 0) {
       entries.push({
         ...common,
+        ...held,
         kind: "SHIPPING",
         seller_id: s.seller_id,
         order_id: s.order_id,

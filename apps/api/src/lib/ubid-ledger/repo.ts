@@ -55,6 +55,7 @@ export const append = async (
     id: newLedgerId(),
     kind: e.kind,
     state: e.state ?? "AVAILABLE",
+    available_at: e.available_at ?? null,
     seller_id: e.seller_id ?? null,
     order_id: e.order_id ?? null,
     order_group_id: e.order_group_id ?? null,
@@ -74,17 +75,18 @@ export const append = async (
     `INSERT INTO ubid_ledger_entry
        (id, kind, state, seller_id, order_id, order_group_id, payment_id,
         capture_id, refund_id, payout_id, currency_code, amount_minor,
-        idempotency_key, reverses_entry_id, reason, metadata)
+        idempotency_key, reverses_entry_id, reason, metadata, available_at)
      SELECT x.id, x.kind, x.state, x.seller_id, x.order_id, x.order_group_id,
             x.payment_id, x.capture_id, x.refund_id, x.payout_id,
             x.currency_code, x.amount_minor::bigint, x.idempotency_key,
-            x.reverses_entry_id, x.reason, x.metadata::jsonb
+            x.reverses_entry_id, x.reason, x.metadata::jsonb, x.available_at
        FROM json_to_recordset(:payload::json) AS x(
             id text, kind text, state text, seller_id text, order_id text,
             order_group_id text, payment_id text, capture_id text,
             refund_id text, payout_id text, currency_code text,
             amount_minor bigint, idempotency_key text,
-            reverses_entry_id text, reason text, metadata text)
+            reverses_entry_id text, reason text, metadata text,
+            available_at timestamptz)
      ON CONFLICT (idempotency_key) DO NOTHING
      RETURNING *`,
     { payload: JSON.stringify(rows) }

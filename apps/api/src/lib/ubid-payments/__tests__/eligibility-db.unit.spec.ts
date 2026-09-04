@@ -82,6 +82,7 @@ beforeAll(async () => {
   client = conn(DB); await client.connect()
   for (const f of [
     "2026-09-04-ubid-ledger.sql",
+    "2026-09-04-ubid-payout-hold.sql",
     "2026-09-04-ubid-payment-event.sql",
     "2026-09-04-ubid-seller-provider-account.sql",
   ]) {

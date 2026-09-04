@@ -100,7 +100,11 @@ beforeAll(async () => {
 
   client = conn(DB)
   await client.connect()
-  for (const f of ["2026-09-04-ubid-ledger.sql", "2026-09-04-ubid-payment-event.sql"]) {
+  for (const f of [
+    "2026-09-04-ubid-ledger.sql",
+    "2026-09-04-ubid-payout-hold.sql",
+    "2026-09-04-ubid-payment-event.sql",
+  ]) {
     await client.query(fs.readFileSync(path.join(MIGRATIONS, f), "utf8"))
   }
 }, 60000)

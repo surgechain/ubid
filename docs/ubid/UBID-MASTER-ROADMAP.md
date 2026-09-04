@@ -659,6 +659,27 @@ remainder, and ledger UPDATE and DELETE both raise.
 integration appears to need one relaxed, that is a finding about the provider or
 the integration design — report it rather than loosening the core.
 
+### ⚖️ Stage 1 Payments — owner rulings on record
+
+Recorded here because three of them were previously listed as "still owed" in a
+closeout report. They were not; they had been ruled. The open one is named
+precisely so it is not lost among the settled ones.
+
+| question | ruling |
+|---|---|
+| **Provider** | **Xendit primary** for the sandbox/proof lane; PayMongo fallback. Sandbox/test implementation only. |
+| **Custody** | Provider holds and routes merchant funds through sub-accounts where possible; uBid keeps the authoritative ledger regardless. |
+| **Capture authority** | Platform-side. A seller never captures a shared payment (F-25). |
+| **Chargebacks** | **Debit the responsible seller first.** If the seller has already been paid, write compensating ledger entries rather than rewriting history — the balance may go negative and future earnings offset it. |
+| **Hold period** | **Configurable**, `UBID_PAYOUT_HOLD_HOURS`, default 0. Implemented as a timestamp on the entry, so a change never retroactively re-holds money already released. |
+| **BSP / OPS** | An owner and legal **pre-production gate**. It does **not** block sandbox engineering. |
+| **Commission** | 10% is **test-only**, for sandbox proofs. |
+| ⛔ **Production commission rate** | **STILL OPEN — the one commercial ruling outstanding.** uBid earns 0% until it is made. |
+
+🔑 The chargeback ruling is already what the code does: a `CHARGEBACK` entry
+debits the named seller and is permitted to drive the balance negative, because
+absorbing it silently would create platform money out of nothing.
+
 ### The money-authority separation  🔒 **GOVERNING PRINCIPLE**
 
 Five lines, and every payment decision in uBid is checked against them. They are

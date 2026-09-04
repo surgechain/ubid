@@ -15,7 +15,7 @@ import path from "path"
 
 import { allocate } from "../allocation"
 import { append, entriesForOrder, sellerBalance } from "../repo"
-import { recordCapture, recordRefund, refundableMinor, reconcileOrderGroup } from "../service"
+import { holdHours, recordCapture, recordRefund, refundableMinor, reconcileOrderGroup } from "../service"
 import { failPayout, requestPayout, settlePayout } from "../payout"
 
 const MIGRATION = path.join(__dirname, "../../../../../../ops/migrations/2026-09-04-ubid-ledger.sql")
@@ -82,6 +82,9 @@ beforeAll(async () => {
   })
   await client.connect()
   await client.query(fs.readFileSync(MIGRATION, "utf8"))
+  await client.query(
+    fs.readFileSync(MIGRATION.replace("ubid-ledger.sql", "ubid-payout-hold.sql"), "utf8")
+  )
 }, 60000)
 
 afterAll(async () => {
@@ -452,5 +455,76 @@ describe("the full ADR-008 acceptance reconciliation", () => {
     // One refund (-100,000, plus 10,000 commission released) and one payout
     // hold (-100,000) -- each applied exactly once despite being sent twice.
     expect(Number(after.rows[0].v) - Number(before.rows[0].v)).toBe(-190000)
+  })
+})
+
+
+describe("the configurable payout hold", () => {
+  it("defaults to no hold, so behaviour is unchanged until it is set", () => {
+    expect(holdHours({})).toBe(0)
+    expect(holdHours({ UBID_PAYOUT_HOLD_HOURS: "" })).toBe(0)
+  })
+
+  it("REFUSES a malformed hold rather than treating it as none", () => {
+    // A typo must not release funds early.
+    expect(() => holdHours({ UBID_PAYOUT_HOLD_HOURS: "soon" })).toThrow(/not a non-negative number/)
+    expect(() => holdHours({ UBID_PAYOUT_HOLD_HOURS: "-3" })).toThrow()
+  })
+
+  it("with no hold, earnings are immediately withdrawable", async () => {
+    await recordCapture(knex, tenThousandAllocation(), CAPTURE, 0)
+    const a = await sellerBalance(knex, "sel_a", "php")
+    expect(a.available_minor).toBe(540000)
+    expect(a.pending_minor).toBe(0)
+  })
+
+  it("with a hold, earnings are held but commission is debited immediately", async () => {
+    await recordCapture(knex, tenThousandAllocation(), CAPTURE, 72)
+    const a = await sellerBalance(knex, "sel_a", "php")
+
+    // Gross is held; the commission debit is not, so the seller never sees a
+    // moment where they appear to be owed more than they are.
+    expect(a.pending_minor).toBe(600000)
+    expect(a.available_minor).toBe(-60000)
+    expect(a.balance_minor).toBe(540000)
+  })
+
+  it("a held balance CANNOT be paid out", async () => {
+    await recordCapture(knex, tenThousandAllocation(), CAPTURE, 72)
+    await expect(
+      requestPayout(knex, {
+        seller_id: "sel_a", currency_code: "php", amount_minor: 1, payout_id: "pout_held",
+      })
+    ).rejects.toThrow(/exceeds seller sel_a's available balance/)
+  })
+
+  it("the hold RELEASES itself when the moment passes — no mutation involved", async () => {
+    // Availability is a function of time, not a state transition somebody has
+    // to remember to run, so an entry whose release point has already passed is
+    // withdrawable without anything having touched it.
+    await client.query(
+      `INSERT INTO ubid_ledger_entry
+         (id, kind, state, seller_id, order_id, currency_code, amount_minor,
+          idempotency_key, available_at)
+       VALUES ('ubl_past', 'SELLER_GROSS', 'PENDING', 'sel_past', 'order_past',
+               'php', 100000, 'k_past', now() - interval '1 hour'),
+              ('ubl_future', 'SELLER_GROSS', 'PENDING', 'sel_past', 'order_past',
+               'php', 250000, 'k_future', now() + interval '72 hours')`
+    )
+
+    const b = await sellerBalance(knex, "sel_past", "php")
+    expect(b.available_minor).toBe(100000)   // released by the clock
+    expect(b.pending_minor).toBe(250000)     // still held
+    expect(b.balance_minor).toBe(350000)     // both are owed
+  })
+
+  it("the database REFUSES a PENDING entry with no release time", async () => {
+    await expect(
+      client.query(
+        `INSERT INTO ubid_ledger_entry
+           (id, kind, state, seller_id, currency_code, amount_minor, idempotency_key)
+         VALUES ('ubl_bad', 'SELLER_GROSS', 'PENDING', 'sel_x', 'php', 1, 'k_bad')`
+      )
+    ).rejects.toThrow()
   })
 })
