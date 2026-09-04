@@ -1,7 +1,9 @@
 # ADR-006 rev 2 — Automated Bargaining & Deal Check
 
-**Status: APPROVED IN PRINCIPLE with owner rulings locked (rev 2). DESIGN ONLY — nothing implemented.**
-Stops for owner approval of this revision before any production code.
+**Status: IMPLEMENTED AND FROZEN as Deal Check V1 — `9b58817c`, 2026-09-04.**
+Owner rulings 1-5 are locked and proven as behaviour. This document is the design of record; the
+freeze record, invariants and deployment invariant live in `DEAL-CHECK-V1-FREEZE.md`.
+Cross-seller fan-out is **not** part of this ADR — see `ADR-007-deal-check-v2.md` (recorded, not started).
 
 Builds on ADR-005 / `75115ee8`. The PriceProposal backend does not change shape: a proposal targets one
 SellerOffer, counters are immutable versions, an accepted proposal issues a buyer-specific price-list
