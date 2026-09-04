@@ -16,6 +16,7 @@ import {
 } from "@/lib/helpers/buybox"
 import { Chat } from "@/components/organisms/Chat/Chat"
 import { CompareOffersModal } from "@/components/organisms/CompareOffersModal/CompareOffersModal"
+import { DealCheck } from "@/components/organisms/DealCheck/DealCheck"
 import { SellerDTO } from "@mercurjs/types"
 import { toast } from "@/lib/helpers/toast"
 import { useCartContext } from "@/components/providers"
@@ -182,6 +183,18 @@ export const ProductDetailsHeader = ({
           ? "ADD TO CART"
           : "OUT OF STOCK"}
       </Button>
+      {/* Secondary to Buy Now, and never in its way: bargaining must not obstruct
+          ordinary checkout. uBid speaks for itself here — no seller is online. */}
+      {hasOffer && offerStock > 0 && winnerOffer && (
+        <div className="mb-4">
+          <DealCheck
+            offerId={winnerOffer.id}
+            listedAmount={offerAmount as number}
+            currency={offerCurrency}
+            locale={locale}
+          />
+        </div>
+      )}
       {otherOffersCount > 0 && (
         <Button
           variant="tonal"

@@ -100,7 +100,8 @@ const mustBeLive = async (knex: any, p: PriceProposal) => {
 
 /** Accept an exact version. Repeating it returns the same accepted proposal. */
 export const accept = async (
-  scope: any, knex: any, proposalId: string, actor: { type: "buyer" | "seller"; id: string }
+  scope: any, knex: any, proposalId: string, actor: { type: "buyer" | "seller"; id: string },
+  opts?: { entitlementTtlHours?: number; authoredBy?: string; mandateId?: string }
 ): Promise<PriceProposal> => {
   await expireDue(knex)
   const p = await getProposal(knex, proposalId)
@@ -127,10 +128,12 @@ export const accept = async (
   }
 
   const policy = await resolvePolicy(knex, p.seller_id, p.offer_id)
-  const ent = await createEntitlement(scope, p, offer.price_set_id, policy.entitlement_ttl_hours)
+  const ttlHours = opts?.entitlementTtlHours ?? policy.entitlement_ttl_hours
+  const ent = await createEntitlement(scope, p, offer.price_set_id, ttlHours)
   await setStatus(knex, p.id, "ACCEPTED", {
     entitlement_price_list_id: ent.price_list_id,
     entitlement_expires_at: ent.expires_at,
+    ...(opts?.mandateId ? { mandate_id: opts.mandateId } : {}),
   })
   await event(knex, p, actor.type, actor.id, "proposal.accepted",
     { amount: Number(p.amount), price_list_id: ent.price_list_id })
@@ -140,7 +143,8 @@ export const accept = async (
 /** A counter never edits an amount: it supersedes this version with the next one. */
 export const counter = async (
   knex: any, proposalId: string, actor: { type: "buyer" | "seller"; id: string },
-  amount: number, quantity?: number
+  amount: number, quantity?: number,
+  opts?: { expiresInMinutes?: number; authoredBy?: string; mandateId?: string }
 ): Promise<PriceProposal> => {
   await expireDue(knex)
   const p = await getProposal(knex, proposalId)
@@ -158,14 +162,16 @@ export const counter = async (
   const { rows } = await knex.raw(
     `INSERT INTO ubid_price_proposal
        (id, thread_id, version, parent_id, offer_id, seller_id, customer_id, variant_id,
-        proposed_by, amount, currency_code, quantity, status, expires_at)
+        proposed_by, authored_by, mandate_id, amount, currency_code, quantity, status, expires_at)
      VALUES (:id, :thread, :version, :parent, :offer, :seller, :customer, :variant,
-             :by, :amount, :cur, :qty, 'OPEN', now() + (:ttl || ' hours')::interval)
+             :by, :authored, :mandate, :amount, :cur, :qty, 'OPEN',
+             now() + (:ttl || ' minutes')::interval)
      RETURNING *`,
     { id, thread: p.thread_id, version: p.version + 1, parent: p.id, offer: p.offer_id,
       seller: p.seller_id, customer: p.customer_id, variant: p.variant_id,
-      by: actor.type, amount, cur: p.currency_code, qty: quantity ?? p.quantity,
-      ttl: String(policy.proposal_ttl_hours) })
+      by: actor.type, authored: opts?.authoredBy ?? actor.type, mandate: opts?.mandateId ?? null,
+      amount, cur: p.currency_code, qty: quantity ?? p.quantity,
+      ttl: String(opts?.expiresInMinutes ?? policy.proposal_ttl_hours * 60) })
   const next = rows[0] as PriceProposal
   await event(knex, p, actor.type, actor.id, "proposal.countered",
     { from: Number(p.amount), to: amount, new_version: next.version, new_id: next.id })
