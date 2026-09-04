@@ -1,4 +1,4 @@
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
 import * as inbox from "../../../../../lib/ubid-payments/inbox"
@@ -77,6 +77,18 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     payload,
     signature_verified: true,
   })
+
+  if (accepted) {
+    // Hand posting to a subscriber rather than doing it here. Emitting cannot
+    // lose the event -- it is already durable in the inbox, and the sweep picks
+    // up anything the subscriber misses -- but doing the work inline could,
+    // because the provider abandons an event it had to wait 30 seconds for.
+    const events = req.scope.resolve(Modules.EVENT_BUS)
+    await events.emit({
+      name: "ubid.payment_event.received",
+      data: { provider, provider_event_id: providerEventId },
+    })
+  }
 
   return res.status(200).json({ received: true, duplicate: !accepted })
 }
