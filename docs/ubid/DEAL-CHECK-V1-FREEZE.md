@@ -98,5 +98,6 @@ An assertion about the victim is not an assertion about the boundary.
 - Store-level mandate default (the schema supports it via nullable `offer_id`); per-listing shipped.
 - `NET_MARGIN` floors — architected for via `policy_kind`, not built. The cost-basis data does not exist.
 
-Bargaining is **sufficient**. The next phase is an owner-selected item from the master roadmap, not a
+Bargaining is **sufficient**. The next phase is an owner-selected item from the master roadmap
+([`UBID-MASTER-ROADMAP.md`](./UBID-MASTER-ROADMAP.md)), not a
 further negotiation feature.

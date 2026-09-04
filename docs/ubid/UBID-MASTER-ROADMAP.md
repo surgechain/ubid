@@ -1,0 +1,787 @@
+# uBid Master Roadmap — the control document
+
+**Status:** ACTIVE CONTROL DOCUMENT. Created 2026-09-04 under owner authorization
+("APPROVED — DOCUMENTATION ONLY. CREATE THE UBID MASTER ROADMAP"). No product code,
+schema, deployment or test was created, modified or run to produce it.
+
+**Why this exists.** Until now the roadmap existed only across conversations, agent
+memory, ADRs and freeze records. Both freeze records already defer to it —
+`PHASE-2A-SHOPIFY-FREEZE.md:165` and `DEAL-CHECK-V1-FREEZE.md` each say the next step is
+"selected from the master roadmap, not chosen ad hoc" — while pointing at a document
+that did not exist. A gate deferring to a control that is not written down is a vacuous
+gate. This file is that control.
+
+---
+
+## 0. How this board is used
+
+**Rules.**
+
+1. This is the single authoritative roadmap for uBid. Where an ADR, freeze record or
+   memory note disagrees with it, the disagreement is a defect in one of them and must
+   be resolved explicitly, not silently.
+2. **No phase begins without owner selection from this board.** Proximity to completion
+   is not a reason to start something.
+3. Status is **derived from repository, database and deployment evidence**, never from
+   recollection. Where evidence is insufficient the item is marked `UNVERIFIED` and the
+   gap is named.
+4. Any status change must arrive with its evidence line (commit, freeze record, or a
+   reproducible probe).
+
+**Status vocabulary.**
+
+| Status | Means |
+|---|---|
+| `PROVEN / FROZEN` | Shipped, acceptance-proven, owner-approved freeze record exists. Change requires a ruling. |
+| `BUILT` | Code exists and runs in production. No freeze record; not owner-accepted as frozen. |
+| `DESIGNED` | A design with owner rulings exists. No implementation. |
+| `RECORDED` | Named and captured with intent. No design, no rulings. |
+| `NOT STARTED` | Named only. Nothing exists. |
+| `UNVERIFIED` | Status could not be derived from evidence in this repository. Suffix, e.g. `DESIGNED (UNVERIFIED)`. |
+
+**Engines.** `SUPPLY` gets inventory onto uBid · `DEMAND` gets people onto uBid ·
+`COMPARISON` converts "I'm thinking about buying" into "check uBid first" ·
+`FOUNDATION` makes the transaction trustworthy and scalable.
+
+---
+
+## 0.1 Evidence base for every status in this document
+
+All probes run 2026-09-04 against the live uBid machine `155.117.40.122`, repo `~/mercur`,
+branch `ubid/storefront-v1`, HEAD `2d8bc003`, working tree clean.
+
+| Probe | Result |
+|---|---|
+| Catalogue (live rows) | 50 products · 250 variants · 1,107 offers · 23 sellers |
+| Soft-deleted residue | 107 product rows / 307 variant rows total — 57 products and 57 variants are soft-deleted import residue |
+| Department coverage | **50 of 50 live products roll up to `Fashion`. The other 12 departments contain zero live products.** |
+| Orders / customers | 111 orders · 214 customers (test traffic) |
+| Payment providers | `pp_system_default` **only** — Medusa's manual provider |
+| Payout accounts | 0 · payouts 0 |
+| Notification providers | `local` only · notifications sent: 0 |
+| Fulfillment providers | `manual_manual` · fulfillments 0 · returns 0 |
+| Reviews | schema present (Mercur `review` module) · rows 0 |
+| Search | no search module in `apps/api/medusa-config.ts`; Algolia code exists only in `packages/registry` (upstream, unwired); no search keys in any `.env` |
+| Services | `mercur-api.service`, `mercur-storefront.service`, `nginx.service` all active; `/health` 200, `/seller` 301, storefront 307 |
+| Git remotes | `origin` = `github.com/mercurjs/mercur` (upstream). **No uBid remote. 26 commits exist on this disk only.** |
+
+Two corrections made while gathering this evidence, recorded so the numbers are not
+re-derived wrongly later:
+
+- A department roll-up that left-joined without filtering `deleted_at` reported products
+  in `Toys & Games`. Those rows are **soft-deleted import residue**. The correct
+  recursive roll-up over live products returns `Fashion: 50` and nothing else.
+- "Catalogue is footwear only" (carried in memory) is **almost right and worth stating
+  precisely**: the live catalogue is footwear *and bags/wallets*, all under `Fashion`.
+  The load-bearing fact is not the leaf mix — it is that **12 of 13 departments are empty**.
+
+---
+
+# 1. SUPPLY — get products and sellers onto uBid
+
+### S-1 · Canonical product architecture (one product, many seller offers)
+- **Status** `PROVEN / FROZEN` · **Engine** Supply / Foundation
+- **Evidence** `ADR-002` invariants; `085caaa3` (a seller's price edit no longer deletes other sellers' prices); `c38dc6b6` (PHP offer prices scoped by `offer_id`, not `region_id`); 1,107 live offers across 50 products.
+- **Depends on** —
+- **Objective** One product page per real-world item so buyers see sellers compete, rather than duplicate listings.
+- **Success metric** Median offers per product > 1 on a catalogue not built by import fixtures.
+- **Rulings required** None outstanding.
+- **Do not cross** Offer prices are addressed by `offer_id`. A `region_id` rule charged the wrong seller's price once; a vendor `prices` payload is the offer's **complete** set (php-only wipes eur).
+
+### S-2 · Canonical department taxonomy (13 departments)
+- **Status** `PROVEN / FROZEN` · **Engine** Supply
+- **Evidence** `ADR-003` (frozen 2026-09-02); `0266c8bf`; live tree verified.
+- **Depends on** S-1
+- **Objective** A stable spine every import source maps into, so catalogue growth does not fragment navigation.
+- **Success metric** Every imported product lands in a department without a bespoke mapping rule.
+- **Rulings required** None. ADR-003 forbids changing the tree absent a proven structural flaw.
+- **Do not cross** Do not restructure departments to fit one import source.
+
+### S-3 · SellerOffer / multi-seller catalogue
+- **Status** `PROVEN / FROZEN` · **Engine** Supply
+- **Evidence** 1,107 offers / 23 sellers live; two-seller checkout acceptance (`ops/acceptance/two-seller-checkout.py`); tenancy isolation acceptance (`ops/acceptance/ui-tenant-isolation.mjs`).
+- **Depends on** S-1, F-7
+- **Objective** Multiple sellers priced independently on one product.
+- **Success metric** Cross-seller price dispersion visible on the product page for the top N products.
+- **Rulings required** None.
+- **Do not cross** Pricing isolation between sellers (see C-2). Cross-seller writes must refuse.
+
+### S-4 · CSV importer (Golden Slice)
+- **Status** `PROVEN / FROZEN` · **Engine** Supply
+- **Evidence** `e7ec45b` (ingestion to checkout), `f55e3b6` (baseline freeze), `ADR-002`.
+- **Depends on** S-1, S-2
+- **Objective** A seller can put their catalogue on uBid without engineering help.
+- **Success metric** A new seller completes an import unaided, with the resulting offers purchasable.
+- **Rulings required** None.
+- **Do not cross** `ADR-002` invariants; canonical approval ≠ offer publication.
+
+### S-5 · Seller Import Review UI
+- **Status** `PROVEN / FROZEN` · **Engine** Supply
+- **Evidence** `afc6577`, `7a945a0`; `ops/acceptance/ui-import-review.mjs`; proven through the real Seller Center (B sees A's product; ₱8,848 / ₱9,744 correct).
+- **Depends on** S-4, F-16
+- **Objective** The seller — not an operator — resolves matches and mismatches.
+- **Success metric** Import corrections happen without operator intervention.
+- **Rulings required** None.
+- **Do not cross** `apps/vendor` ships `packages/vendor`'s **dist** — rebuild it first or the edit silently never ships (see F-21).
+
+### S-6 · Product matcher (first-class, shadow mode first)
+- **Status** `DESIGNED (UNVERIFIED — design not in this repository)` · **Engine** Supply
+- **Evidence** Recorded in agent memory as the approved import architecture rev 2 (A/B/C/D approval model, matcher first-class, shadow mode first). **No ADR exists in `docs/ubid/`.** This is an evidence gap of exactly the kind this roadmap was created to close.
+- **Depends on** S-4, S-5
+- **Objective** Two sellers listing the same real item land on the same product, automatically.
+- **Success metric** Match precision/recall measured in shadow mode before any auto-merge is enabled.
+- **Rulings required** Auto-merge threshold; what a false merge costs and who reverses it.
+- **Do not cross** Never auto-merge into a shared product without a reversal path. Canonical approval ≠ offer publication.
+- **Action** Promote the memory-held design to an ADR before this is scheduled.
+
+### S-7 · Shopify connector (Phase 2A)
+- **Status** `PROVEN / FROZEN` · **Engine** Supply
+- **Evidence** `d6c83b30`; freeze record `31a954dc` / `PHASE-2A-SHOPIFY-FREEZE.md`; 39/39 assertions.
+- **Depends on** S-1, S-2, S-6-lite (link durability)
+- **Objective** Existing Shopify merchants become uBid sellers without re-keying a catalogue.
+- **Success metric** A real merchant connects and syncs without support contact.
+- **Do not cross** `packages/core` ships from `.medusa/server`, not `src` — rebuild or the fix never ships. `/ubid/` must stay proxied or OAuth + webhooks 404.
+- **Rulings required** None for 2A.
+
+### S-8 · Shopify Phase 2B (scope beyond 2A)
+- **Status** `NOT STARTED` · **Engine** Supply
+- **Evidence** Named as "next step from the ROADMAP, not ad hoc" in the 2A freeze; no scope document exists.
+- **Depends on** S-7
+- **Objective** Close whatever 2A deliberately deferred.
+- **Success metric** Defined with scope.
+- **Rulings required** **Scope itself is unruled.** 2B has no definition today.
+- **Do not cross** 2A's frozen invariants.
+
+### S-9 · WooCommerce connector
+- **Status** `NOT STARTED` · **Engine** Supply
+- **Evidence** Named as a future source in `ADR-003`, `ADR-004` and the import UI (`packages/vendor/src/pages/import/import-page.tsx`).
+- **Depends on** S-7 (connector pattern), S-6
+- **Objective** Second self-serve supply channel.
+- **Success metric** Connector reuses the 2A pattern with no new pricing/tenancy primitives.
+- **Rulings required** Whether connector #2 is worth more than catalogue breadth (S-13/S-12) at this stage.
+- **Do not cross** Same isolation and durability invariants as 2A.
+
+### S-10 · Shopee / other marketplace import sources
+- **Status** `NOT STARTED` · **Engine** Supply
+- **Evidence** Named in the import UI and ADRs only.
+- **Depends on** S-7, S-6
+- **Objective** Reach PH sellers whose catalogue already lives on an incumbent marketplace.
+- **Success metric** Seller onboarding time from an existing Shopee store.
+- **Rulings required** Terms/ToS position on importing from a competing marketplace — **commercial and legal, not engineering**.
+- **Do not cross** Do not build before the ToS question is answered.
+
+### S-11 · AI Store Scan
+- **Status** `NOT STARTED` · **Engine** Supply
+- **Evidence** Named in both freeze records as explicitly not-to-be-started. No design.
+- **Depends on** S-6
+- **Objective** Onboard a seller from a URL rather than a file or an OAuth app.
+- **Success metric** Time-to-first-offer for a seller with no structured export.
+- **Rulings required** Everything: scope, accuracy bar, what a wrong scan costs.
+- **Do not cross** A scan proposes; a seller approves. Never publish offers a seller has not seen.
+
+### S-12 · uBid Essentials — manufacturer-direct everyday necessities
+- **Status** `RECORDED` — **business / supply + traffic-acquisition program, not a marketplace feature** · **Engine** Supply (+ Demand effect)
+- **Evidence** Recorded in agent memory as a supply lane; deliberately no ADR, no scope, no code.
+- **Depends on** F-9 (payments), S-13 (seller/supplier acquisition), F-13 (logistics reality)
+- **Objective** Source high-frequency everyday necessities as close to manufacturer / direct-import pricing as commercially possible, operate at **deliberately thin but sustainable margins**, and use those products as habitual traffic drivers. The objective is **not margin maximization on Essentials** — it is: *"I need something ordinary. Check uBid first."* Once the buyer arrives for the everyday item, the broader marketplace receives the traffic.
+- **Success metric** Repeat purchase rate and visit frequency of Essentials buyers, and **cross-over rate** — the share of Essentials buyers who transact in the wider marketplace. Essentials margin alone is explicitly *not* the metric.
+- **Rulings required** (all commercial, none engineering) — category list; margin floor and what "sustainable" means numerically; sourcing and import model; whether uBid holds inventory or contracts a supplier; how Essentials appears next to third-party sellers of the same item; whether Essentials offers participate in Deal Check bargaining at all.
+- **Do not cross** This is a sourcing and commercial program. It must not be converted into a Deal Check engineering sprint. It is **not** "copy Amazon Basics" — Amazon Basics is inspiration for the economic concept only, never the brand or the implementation.
+
+### S-13 · Seller acquisition & catalogue expansion
+- **Status** `NOT STARTED` · **Engine** Supply
+- **Evidence** 23 live sellers; **50 live products, all in `Fashion`; 12 of 13 departments empty.**
+- **Depends on** S-4/S-5/S-7 (the tools exist)
+- **Objective** Make the catalogue wide enough that "check uBid before you buy" can be true for more than one department.
+- **Success metric** Live products in ≥ 6 departments; ≥ 2 competing offers on the top 100 products.
+- **Rulings required** Which departments to open first; whether acquisition is operator-led outreach or self-serve.
+- **Do not cross** Import residue must stay clean (57 soft-deleted products currently sit behind the live 50 — see F-22).
+- **Note** This is the item that makes every Comparison feature worth more. Deal Check on a 50-product single-department catalogue is a proven engine with almost nothing to compare.
+
+---
+
+# 2. COMPARISON — a reason to check uBid before buying elsewhere
+
+**The frozen principle: CHECK UBID BEFORE YOU BUY.** Comparison is not "cheap products".
+It answers: *"Before I buy this somewhere else, can uBid get me a better deal?"*
+
+### C-1 · Buy Now
+- **Status** `BUILT` (checkout proven; **money rails are not real** — see F-9) · **Engine** Comparison / Foundation
+- **Evidence** `ops/acceptance/two-seller-checkout.py`; 111 orders; payment provider is `pp_system_default` (manual) only.
+- **Depends on** F-6, F-9
+- **Objective** The dominant, unambiguous path to purchase.
+- **Success metric** Buy Now conversion stays dominant over every negotiation path.
+- **Rulings required** None.
+- **Do not cross** **Buy Now remains dominant; Deal Check remains secondary.** Availability is re-checked at checkout, not only at add-to-cart (the marketplace overselling defect).
+
+### C-2 · Per-seller pricing isolation
+- **Status** `PROVEN / FROZEN` · **Engine** Comparison / Foundation
+- **Evidence** `085caaa3` and its two follow-up defects (paginated graph companion read; omitting `rules` made prices indistinguishable and the module deleted a seller's price whose id was in the payload); `c38dc6b6`.
+- **Depends on** S-1
+- **Objective** One seller's price change can never move or delete another's.
+- **Success metric** Regression suite stays green across every pricing change.
+- **Rulings required** None.
+- **Do not cross** Entitlements MUST go through the pricing module — raw SQL is silently ignored by the attribute cache.
+
+### C-3 · PriceProposal V1 (negotiated price entitlement)
+- **Status** `PROVEN / FROZEN` (backend) · **Engine** Comparison
+- **Evidence** `75115ee8`; 34/34 assertions; ₱13,890 negotiated and ₱25,256 public simultaneously; single-use proven through checkout. Buyer-visible **through Deal Check** (`components/organisms/DealCheck/DealCheck.tsx` → `checkDeal` / `acceptDeal`), which consumes `price_proposal_id`.
+- **Depends on** C-2
+- **Objective** A buyer-specific price that is real at checkout and cannot leak to anyone else.
+- **Success metric** Negotiated-price orders complete at the negotiated amount, never the public one.
+- **Rulings required** Whether a **manual** buyer-offer surface is ever wanted (`/make-an-offer` is a `ComingSoon` stub, linked as `soon: true` from nav, footer and how-it-works).
+- **Do not cross** Single-use; expiry honoured; entitlement issued through the pricing module.
+
+### C-4 · Automated Bargaining Engine (ADR-006)
+- **Status** `PROVEN / FROZEN` as Deal Check V1 · **Engine** Comparison
+- **Evidence** `b4c9af63`; `ADR-006` marked implemented and frozen; `apps/api/src/lib/ubid-bargain/{engine,mandate,pricing,dealcheck,types}.ts`; 28/28 Deal Check assertions.
+- **Depends on** C-3, C-5
+- **Objective** uBid negotiates on the seller's behalf, inside authority the seller granted explicitly.
+- **Success metric** Share of Deal Check sessions that end in a completed order at a price the seller authorized.
+- **Rulings required** None outstanding for V1.
+- **Do not cross** **The effective price is a ceiling** — an offer above a live promo is `ALREADY_BETTER`, never an acceptance. **The counter is a function of (effective price, round, mandate) and never the buyer's amount** — otherwise probes triangulate the floor. **No jitter.** Negotiation is pinned to its mandate version; outstanding counters are honoured. uBid speaks as itself acting on the seller's terms — never implying a human seller replied.
+
+### C-5 · Bargaining Mandate
+- **Status** `PROVEN / FROZEN` · **Engine** Comparison
+- **Evidence** `b4c9af63`, `9b58817c`; per-listing ownership enforced; cross-seller mandate writes return 404 with zero stray mandates.
+- **Depends on** F-7
+- **Objective** Seller authority is explicit, private and auditable.
+- **Success metric** No mandate is ever consulted that its owning seller did not write.
+- **Rulings required** None.
+- **Do not cross** **A threshold is not delegation** — automated bargaining requires the explicit grant. The minimum price stays private. Mandate history is immutable. Pause stops new negotiations; accepted entitlements survive to their existing expiry.
+
+### C-6 · Seller Center controls
+- **Status** `PROVEN / FROZEN` · **Engine** Comparison / Foundation
+- **Evidence** `9b58817c`; freeze record `2d8bc003`; 18/18 assertions; `/seller` serves `<title>uBid Seller Center</title>`.
+- **Depends on** C-5, F-16
+- **Objective** The merchant operates bargaining themselves.
+- **Success metric** A seller configures bargaining with no operator involvement.
+- **Rulings required** None.
+- **Do not cross** uBid Seller Center branding; no internal terminology ("proposal", "mandate", "ladder", "engine") buyer-side. Build order F-21.
+
+### C-7 · Deal Check V1 buyer surface
+- **Status** `PROVEN / FROZEN` · **Engine** Comparison
+- **Evidence** `DealCheck.tsx` wired into `ProductDetailsHeader.tsx:190`; `/store/deal-check` live and refusing correctly.
+- **Depends on** C-4
+- **Objective** "Let's see if uBid can get you a better price" at the point of decision.
+- **Success metric** Deal Check engagement rate on product pages, and its effect on conversion versus Buy Now alone.
+- **Rulings required** None.
+- **Do not cross** Buy Now stays dominant; disclosure wording as ruled.
+
+### C-8 · Store-level bargaining default
+- **Status** `DESIGNED — PARKED BY OWNER` · **Engine** Comparison
+- **Evidence** Schema already supports it (nullable `offer_id` on the mandate); documented in the Deal Check freeze as the available extension; **deliberately not built**.
+- **Depends on** C-5
+- **Objective** A seller sets bargaining policy once instead of listing by listing.
+- **Success metric** Sellers with > N listings adopt bargaining at all.
+- **Rulings required** Whether per-listing overrides beat a store default, and precedence between them.
+- **Do not cross** The scope bar: **bargaining is sufficient**. This is cheap whenever wanted; it is not automatically next.
+
+### C-9 · Flash Deals
+- **Status** `DESIGNED (UNVERIFIED — design not in this repository)`; buyer page live as an honest `ComingSoon` · **Engine** Comparison
+- **Evidence** Memory records the mechanic as `price_list` + `rules:{offer_id}`, re-proved 9/9. **No ADR in `docs/ubid/`.** Storefront `/flash-deals` is a `ComingSoon` page that already states the intended invariants; 8 `price_list` rows exist.
+- **Depends on** C-2, **C-12 (price history recorder)**
+- **Objective** Time-boxed seller-set prices that make competition visible.
+- **Success metric** Sell-through during a deal window versus the same offer outside it.
+- **Rulings required** **Commission**: commission bases on `item.subtotal` (`packages/core/src/modules/commission/service.ts:211`), so a flash price cuts uBid's take proportionally — a commercial decision. Also: precedence against Deal Check, and whether flash-priced offers can be bargained at all.
+- **Do not cross** A strikethrough must come from **recorded price history, never a seller-entered field**. An expired deal must not still price a plain cart read (known defect in the design work).
+- **Action** Promote the memory-held design to an ADR before scheduling.
+
+### C-10 · ADR-007 — Deal Check V2 / Best Executable Deal Across Sellers
+- **Status** `RECORDED, NOT STARTED` · **Engine** Comparison
+- **Evidence** `docs/ubid/ADR-007-deal-check-v2.md` — "No design ruling has been made and no code exists."
+- **Depends on** C-4, S-13 (needs competing offers to be worth anything)
+- **Objective** Answer "who on uBid can actually give me the best price for this, right now".
+- **Success metric** Meaningless until products routinely carry multiple competing offers.
+- **Rulings required** All of ADR-007 §"What must be decided before it is built".
+- **Do not cross** **Remains NOT STARTED.** Fairness across sellers; no seller's floor may be inferable from another seller's outcome.
+
+### C-11 · Best-deals / marketplace comparison surfaces
+- **Status** `BUILT` · **Engine** Comparison
+- **Evidence** `/best-deals` (52 lines, `getHighlights`) — "products where the cheapest seller undercuts the dearest by the most", computed from live seller prices.
+- **Depends on** S-3
+- **Objective** Make cross-seller competition legible without a negotiation.
+- **Success metric** Traffic and conversion from the surface; requires catalogue breadth (S-13) to mean anything.
+- **Rulings required** Whether this becomes a primary landing surface.
+- **Do not cross** A saving shown must be a saving a buyer could actually take.
+
+### C-12 · Price history recorder
+- **Status** `NOT STARTED` — **blocking C-9** · **Engine** Comparison / Foundation
+- **Evidence** No recorder exists. Flagged in the Flash Deals design work as "start the recorder NOW" precisely because history cannot be back-filled.
+- **Depends on** C-2
+- **Objective** Every price uBid ever showed is recorded, so any claim about a discount is backed by a price someone could have paid.
+- **Success metric** Any strikethrough or "was" price is reconstructible from recorded history.
+- **Rulings required** Retention period; whether history is buyer-visible.
+- **Do not cross** Never show a percentage uBid cannot back.
+- **Note** This is cheap now and impossible retroactively. Every day it is not running is history permanently lost.
+
+### C-13 · Future price comparison beyond uBid (off-marketplace)
+- **Status** `NOT STARTED` · **Engine** Comparison
+- **Evidence** None. Implied by "CHECK UBID BEFORE YOU BUY" — the promise is comparative against *elsewhere*, and today uBid can only compare against itself.
+- **Depends on** S-13, C-10
+- **Objective** Make the core promise literally checkable.
+- **Success metric** Buyers arriving specifically to check uBid against another retailer.
+- **Rulings required** Everything — data sources, legality, accuracy liability. **Not scheduled; recorded so the promise/capability gap is visible.**
+- **Do not cross** Never display a competitor price uBid cannot substantiate.
+
+---
+
+# 3. DEMAND — reasons to come to uBid before knowing what to buy
+
+**This is uBid's weakest engine and the board should show it plainly.** Every item below
+is either a `ComingSoon` placeholder or a name. **Nothing in this section is designed,
+and no item here may be designed or implemented without owner selection.**
+
+Six buyer-facing surfaces already exist as honest `ComingSoon` pages —
+`/flash-deals`, `/wanted`, `/make-an-offer`, `/price-drops`, `/live` — and their nav and
+footer entries are marked `soon: true`. That is the right way to hold a promise open, and
+it also measures the gap: the storefront already names demand mechanisms uBid does not have.
+
+### D-1 · Wanted — buyer demand posts
+- **Status** `RECORDED` (buyer page is a `ComingSoon` stub, 16 lines) · **Engine** Demand
+- **Evidence** `apps/storefront/src/app/[locale]/(main)/wanted/page.tsx`; no backend, no model, no ADR.
+- **Depends on** F-18 (notifications — sellers must be told), S-13 (sellers who can answer)
+- **Objective** Invert the marketplace: the buyer posts, sellers come to them. Generates demand signal uBid does not otherwise have.
+- **Success metric** Response rate to posts, and share of posts that end in a transaction.
+- **Rulings required** All. Whether responses are private or public; whether they are offers with prices; abuse and spam control; whether Wanted feeds S-13 sourcing.
+- **Do not cross** No design or code without an owner ruling.
+- **Note** Wanted is the one Demand item that also produces **supply intelligence** — it tells uBid what to source (S-12/S-13).
+
+### D-2 · Copilot
+- **Status** `NOT STARTED` · **Engine** Demand
+- **Evidence** Named in both freeze records as not-to-be-started. No design.
+- **Depends on** F-11 (search), S-13 (a catalogue worth guiding through)
+- **Objective** Help a buyer who knows the need but not the product.
+- **Success metric** Assisted sessions converting above unassisted.
+- **Rulings required** All, including what it may claim about price and availability.
+- **Do not cross** It must never state a price or a saving uBid cannot back.
+
+### D-3 · Personalized discovery
+- **Status** `NOT STARTED` · **Engine** Demand
+- **Evidence** None.
+- **Depends on** F-19 (analytics — there is no behavioural data today), S-13
+- **Objective** A reason to open uBid with no specific item in mind.
+- **Success metric** Return visit rate; sessions per buyer per month.
+- **Rulings required** Personal-data position; what may be tracked.
+- **Do not cross** Privacy commitments once made are frozen.
+
+### D-4 · Creator / video commerce
+- **Status** `BUILT (shell only — no backend)` · **Engine** Demand
+- **Evidence** `/videos` renders `VideoRail`, whose own source says: "There is no video backend: no upload, no storage, no player, no stream" — it uses `PLACEHOLDER_VIDEOS`. `/live` is a `ComingSoon` stub.
+- **Depends on** F-5 (media/storage at video scale), D-5
+- **Objective** Content that brings people in before intent exists.
+- **Success metric** Traffic and transactions originating from content surfaces.
+- **Rulings required** Whether uBid invests in creator supply at all; who produces the content.
+- **Do not cross** The shell must not be presented as a live capability.
+
+### D-5 · Social / community commerce
+- **Status** `BUILT (merchandising surface, real catalogue data)` · **Engine** Demand
+- **Evidence** `/trending` renders `TrendingRail` — creator framing, but "its price and its link are real catalogue data, so the shoppable path works".
+- **Depends on** S-13
+- **Objective** Social proof as a browsing reason.
+- **Success metric** Engagement and click-through into product pages.
+- **Rulings required** Whether the creator framing implies people uBid does not have — a truthfulness question.
+- **Do not cross** Do not imply real creators or real endorsements that do not exist.
+
+### D-6 · Alerts / watchlists
+- **Status** `NOT STARTED` · **Engine** Demand
+- **Evidence** No watchlist or saved-item code anywhere.
+- **Depends on** **F-18 (notifications — 0 notifications have ever been sent)**, F-6
+- **Objective** A reason for uBid to contact a buyer who is not currently shopping.
+- **Success metric** Return-visit rate from alerts; unsubscribe rate as the guardrail.
+- **Rulings required** Channel (email/SMS/push); frequency caps; consent model.
+- **Do not cross** Notification volume must never become the metric.
+
+### D-7 · Price-drop / deal alerts
+- **Status** `RECORDED` (buyer page is a `ComingSoon` stub) · **Engine** Demand
+- **Evidence** `/price-drops` `ComingSoon` page. **A price drop cannot be detected without C-12 (price history recorder).**
+- **Depends on** **C-12**, F-18, D-6
+- **Objective** Convert "I'll wait for it to get cheaper" into a returning visit.
+- **Success metric** Alert → visit → purchase rate.
+- **Rulings required** What counts as a drop worth sending.
+- **Do not cross** Every claimed drop must be backed by recorded history.
+- **Note** This is the clearest example of a Demand mechanism blocked by a small, cheap, unstarted Comparison item.
+
+### D-8 · Local discovery
+- **Status** `NOT STARTED` · **Engine** Demand
+- **Evidence** None.
+- **Depends on** F-13 (logistics/locality data), S-13
+- **Objective** PH-specific advantage incumbents serve poorly.
+- **Success metric** Conversion lift for locality-matched buyers and sellers.
+- **Rulings required** All.
+- **Do not cross** —
+
+### D-9 · Saved searches
+- **Status** `NOT STARTED` · **Engine** Demand
+- **Evidence** None; no search backend exists to save against (F-11).
+- **Depends on** F-11, F-18
+- **Objective** Persistent buyer intent uBid can act on later.
+- **Success metric** Saved-search → return-visit rate.
+- **Rulings required** All.
+- **Do not cross** —
+
+### D-10 · Demand aggregation
+- **Status** `NOT STARTED` · **Engine** Demand
+- **Evidence** None.
+- **Depends on** D-1
+- **Objective** Aggregate many buyers wanting the same thing into a sourcing or pricing event.
+- **Success metric** Aggregated demand converted into a sourced supply commitment.
+- **Rulings required** All — including whether aggregated demand creates any obligation to buyers.
+- **Do not cross** Never commit buyers to a purchase they did not make.
+
+### D-11 · Other demand-generation mechanisms *(recorded for completeness; no owner ruling)*
+- **Status** `NOT STARTED` · **Engine** Demand
+- **Evidence** None. Listed so the board is not silently incomplete: organic/SEO acquisition (the storefront's category and product pages are the only durable acquisition asset uBid has), paid acquisition, referral, and retention/lifecycle messaging.
+- **Depends on** F-19 (nothing here is manageable without measurement)
+- **Objective** Named so the Demand engine is not mistaken for a five-feature list.
+- **Rulings required** Whether any belongs on the roadmap at all.
+- **Do not cross** —
+
+---
+
+# 4. FOUNDATION — what makes the transaction trustworthy and scalable
+
+### F-1 · Canonical catalogue · F-2 · Variants · F-3 · SellerOffers · F-4 · Pricing isolation
+- **Status** `PROVEN / FROZEN` · See S-1, S-2, S-3, C-2. 50 products / 250 variants / 1,107 offers live.
+- **Do not cross** Offer-scoped pricing rules; complete `prices` payload semantics; pricing module for entitlements.
+
+### F-5 · Media / file storage
+- **Status** `BUILT (development-grade)` · **Engine** Foundation
+- **Evidence** `@medusajs/medusa/file-local` only, with a `backend_url` that must be the public origin or every image URL resolves to localhost.
+- **Depends on** —
+- **Objective** Images that survive scale and a machine move.
+- **Success metric** Media served independently of the app host.
+- **Rulings required** Object storage / CDN choice.
+- **Do not cross** Local file storage is single-disk (see F-20).
+
+### F-6 · Checkout
+- **Status** `BUILT / PROVEN (mechanically)` · **Engine** Foundation
+- **Evidence** `two-seller-checkout.py`; 111 orders; negotiated-price checkout proven.
+- **Depends on** F-9
+- **Objective** A purchase completes correctly across multiple sellers.
+- **Success metric** Real completed orders with money moved.
+- **Do not cross** Availability re-checked at checkout (overselling defect); negotiated entitlement single-use.
+- **Rulings required** None mechanically — but see F-9: **no real money has ever moved.**
+
+### F-7 · Seller tenancy
+- **Status** `PROVEN / FROZEN` · **Engine** Foundation
+- **Evidence** `ui-tenant-isolation.mjs`; the Deal Check lane found and closed a cross-seller mandate write (now 404, zero stray rows).
+- **Objective** A seller can never read or write another seller's data.
+- **Success metric** Every new vendor route ships with an ownership assertion that fails first.
+- **Rulings required** None.
+- **Do not cross** **Test the refusal, not the victim's row.** A test that checks the victim is unchanged passes while the boundary is broken.
+
+### F-8 · Inventory
+- **Status** `BUILT` · **Engine** Foundation
+- **Evidence** `packages/core/src/workflows/cart/steps/assert-offer-availability.ts`; the overselling defect (availability checked at add-to-cart and never again — a plain buyer bought at zero stock) was found and fixed.
+- **Objective** uBid never sells what a seller cannot ship.
+- **Success metric** Zero oversells at real volume.
+- **Rulings required** Oversell policy when it happens anyway.
+- **Do not cross** Availability is re-asserted at completion.
+
+### F-9 · Payments  ⚠ **HARDEST GAP ON THE BOARD**
+- **Status** `NOT STARTED (production)` · **Engine** Foundation
+- **Evidence** `payment_provider` contains **`pp_system_default` only** — Medusa's manual provider. No Stripe, no PayPal, no local PH rails (GCash/Maya/bank transfer). All 111 orders are manual-provider test orders.
+- **Depends on** —
+- **Objective** uBid can take money.
+- **Success metric** One real buyer pays one real seller.
+- **Rulings required** Provider(s) for PH; card versus e-wallet versus bank; who holds funds between purchase and payout; refunds.
+- **Do not cross** Nothing that touches money ships without an acceptance run that proves the money moved, not that the route returned 200.
+- **Note** **Every Comparison feature — Deal Check, PriceProposal, Flash Deals — negotiates a price that cannot yet be paid.** This is the single fact the board should make impossible to overlook.
+
+### F-10 · Payouts to sellers
+- **Status** `NOT STARTED (production)` · **Engine** Foundation
+- **Evidence** `payout_account` 0 rows, `payout` 0 rows. `packages/providers/payout-stripe-connect` exists upstream but is unconfigured.
+- **Depends on** F-9
+- **Objective** Sellers get paid.
+- **Success metric** One real payout settled.
+- **Rulings required** Payout rails for PH; schedule; commission collection timing.
+- **Do not cross** Commission bases on `item.subtotal` (`commission/service.ts:211`) — payout and commission must agree exactly.
+
+### F-11 · Search
+- **Status** `NOT STARTED (unconfigured)` · **Engine** Foundation
+- **Evidence** No search module in `medusa-config.ts`; no search keys in any `.env`; Algolia code exists only in `packages/registry` (upstream, unwired). Storefront has search UI components (`NavbarSearch`, `ProductSearchSidebar`, `SearchProductsListing`) but no search backend behind them.
+- **Depends on** S-13 (a catalogue worth searching)
+- **Objective** A buyer can find an item by name.
+- **Success metric** Zero-result rate on real queries.
+- **Rulings required** Provider (Algolia / Meilisearch / Postgres); cost.
+- **Do not cross** Search must respect offer availability and seller status.
+- **Note** Blocks D-2 (Copilot) and D-9 (saved searches). At 50 products browsing suffices; at 5,000 it does not.
+
+### F-12 · Reviews / reputation
+- **Status** `BUILT (upstream schema) — UNPROVEN` · **Engine** Foundation
+- **Evidence** Mercur `review` module and tables present (`review`, `product_product_review_review`, `seller_seller_review_review`); **0 rows**. No uBid acceptance covers it.
+- **Depends on** F-6, real orders
+- **Objective** A buyer can trust a seller they have never bought from.
+- **Success metric** Review coverage on sellers with orders.
+- **Rulings required** Who may review; moderation; whether reviews affect ranking or Deal Check.
+- **Do not cross** Reviews must attach to verified purchases.
+
+### F-13 · Logistics / fulfillment
+- **Status** `BUILT (manual provider) — UNPROVEN` · **Engine** Foundation
+- **Evidence** `fulfillment_provider` = `manual_manual`; **0 fulfillments, 0 returns** ever recorded.
+- **Depends on** F-6
+- **Objective** The item actually arrives.
+- **Success metric** One real delivery and one real return completed.
+- **Rulings required** PH courier integrations; who pays shipping; return policy.
+- **Do not cross** A marketplace promise about delivery must be one uBid can keep.
+
+### F-14 · Buyer protection
+- **Status** `NOT STARTED` · **Engine** Foundation
+- **Evidence** None. No dispute, escrow or guarantee mechanism exists.
+- **Depends on** F-9, F-13
+- **Objective** "Check uBid before you buy" implies uBid stands behind the purchase.
+- **Success metric** Dispute resolution time; repeat purchase after a dispute.
+- **Rulings required** All — this is a commercial liability decision.
+- **Do not cross** Never advertise protection uBid does not operationally provide.
+
+### F-15 · Fraud / risk · moderation
+- **Status** `NOT STARTED` · **Engine** Foundation
+- **Evidence** No fraud or risk code anywhere in the repo (grep: 0 hits). No listing moderation beyond import review.
+- **Depends on** F-9 (fraud follows money)
+- **Objective** Bad actors do not reach buyers.
+- **Success metric** Fraud rate below the payment provider's threshold.
+- **Rulings required** All.
+- **Do not cross** Bargaining is a probing surface — Deal Check's determinism (C-4) is a fraud control, not only a fairness one.
+
+### F-16 · Admin + Seller Center (operator and merchant surfaces)
+- **Status** `PROVEN / FROZEN` (Seller Center) · **Engine** Foundation
+- **Evidence** `9b58817c`; `/seller` live; admin panel at `/dashboard`.
+- **Do not cross** uBid Seller Center branding; build order (F-21).
+- **Rulings required** None.
+
+### F-17 · Authentication / authorization
+- **Status** `PROVEN / FROZEN` · **Engine** Foundation
+- **Evidence** Vendor route ownership enforcement (C-5); `/store/deal-check` and `/vendor/bargaining-mandate` refuse correctly (400 / 401); panels ship `disable:true`.
+- **Do not cross** Every vendor route resolves authority from the record's owner, never from the request.
+- **Rulings required** None.
+
+### F-18 · Notifications
+- **Status** `NOT STARTED (production)` · **Engine** Foundation / Demand enabler
+- **Evidence** `notification_provider` = `local` only; **0 notifications ever sent**. No email provider configured.
+- **Depends on** —
+- **Objective** uBid can contact a buyer or a seller.
+- **Success metric** Order confirmation reliably delivered.
+- **Rulings required** Provider; consent; frequency policy.
+- **Do not cross** Consent first, always.
+- **Note** **Blocks D-1, D-6, D-7, D-9 — four of the ten Demand items.** No demand loop can close without it. It is also required for ordinary commerce: today a buyer receives no order confirmation.
+
+### F-19 · Analytics
+- **Status** `NOT STARTED` · **Engine** Foundation
+- **Evidence** No analytics integration in the app.
+- **Depends on** —
+- **Objective** Know why a shopper opened uBid and what they did.
+- **Success metric** Every roadmap success metric in this document becomes measurable. **Most of them currently are not.**
+- **Rulings required** Tooling; privacy position.
+- **Do not cross** Do not prioritize by intuition once measurement is available.
+- **Note** This item is a precondition for the prioritization in §6 being anything better than judgement.
+
+### F-20 · Observability
+- **Status** `NOT STARTED` · **Engine** Foundation
+- **Evidence** No Sentry; no error tracking; `instrumentation.ts` present but unconfigured. Machine reports 97% memory, 79% swap and a pending restart.
+- **Objective** Know that uBid is broken before a buyer tells you.
+- **Success metric** Mean time to detection.
+- **Rulings required** Tooling.
+- **Do not cross** —
+
+### F-21 · Build & deployment integrity
+- **Status** `PROVEN / FROZEN (as documented invariants)` · **Engine** Foundation
+- **Evidence** Both freeze records.
+- **Do not cross**
+  - `/seller` is served from `apps/vendor/dist`. **`packages/vendor` builds first.** `bun run build` there may OOM during declaration generation: `tsup` can complete while `generate:targets` does not. **Verify `packages/vendor/dist/extension-targets.js` exists before trusting any app build.**
+  - `packages/core` ships from `.medusa/server`, **not `src`** — rebuild or the fix never ships.
+  - `/ubid/` must stay proxied to the API or OAuth and webhooks 404.
+  - Cloudflare is orange-cloud + Full: the origin must answer on :443 or the site returns 521.
+- **Rulings required** None.
+
+### F-22 · Durability of the uBid build itself  ⚠ **UNMITIGATED RISK**
+- **Status** `NOT STARTED` · **Engine** Foundation
+- **Evidence** `git remote -v` returns **only upstream `github.com/mercurjs/mercur`**. The uBid work lives on branch `ubid/storefront-v1` with **26 commits that exist on this disk and nowhere else** — including every frozen baseline: `d6c83b30`, `085caaa3`, `75115ee8`, `b4c9af63`, `9b58817c`, `2d8bc003`. The database and `file-local` media are likewise single-disk.
+- **Depends on** —
+- **Objective** The frozen baselines survive the loss of one machine.
+- **Success metric** A restore from off-box, verified by hash, that compiles.
+- **Rulings required** Where uBid's own remote lives; whether the repo may be pushed to a hosted remote at all, and if so private/where.
+- **Do not cross** Do not push before the owner rules on hosting — but do not leave it single-disk either.
+- **Note** Every "PROVEN / FROZEN" line in this document currently depends on one unbacked disk.
+
+### F-23 · Mobile / responsive experience
+- **Status** `BUILT — UNVERIFIED` · **Engine** Foundation
+- **Evidence** Storefront is Tailwind-responsive by construction; **no acceptance run covers mobile**, and the PH market is mobile-first.
+- **Objective** The primary device works.
+- **Success metric** Mobile conversion at parity with desktop.
+- **Rulings required** Whether a mobile app is ever in scope.
+- **Do not cross** —
+
+### F-24 · Security
+- **Status** `BUILT / partially proven` · **Engine** Foundation
+- **Evidence** `69397e1a` — "the browser can no longer name its own price"; tenancy enforcement (F-7, F-17). No security review of the uBid surface as a whole.
+- **Objective** Nothing client-supplied is ever trusted for money or authority.
+- **Success metric** A security pass over the uBid-specific routes with findings closed.
+- **Rulings required** Whether a formal review is scheduled before real payments (F-9).
+- **Do not cross** Price, authority and identity are resolved server-side from the record, never from the request.
+
+---
+
+# 5. Phase dependency map
+
+```
+                                   F-22 durability  (protects everything already frozen)
+                                        │
+  FOUNDATION MONEY RAILS                ▼
+  F-9 payments ──► F-10 payouts ──► F-14 buyer protection ──► F-15 fraud/risk
+      │                                        ▲
+      └──► F-6 checkout (built, unusable) ─────┘
+      │
+      └──► F-12 reviews (schema only, needs real orders)
+      └──► F-13 logistics (manual only, never exercised)
+
+  SUPPLY
+  S-1 canonical product ─┬─► S-2 taxonomy ─┬─► S-4 CSV import ─► S-5 import review
+                         │                 └─► S-7 Shopify 2A ─► S-8 2B ─► S-9 Woo ─► S-10 Shopee
+                         └─► S-3 SellerOffer
+  S-6 matcher (design not in repo) ──► S-11 AI Store Scan
+  S-13 catalogue breadth ◄── needs sellers ── S-12 uBid Essentials (commercial program)
+                                                    │
+                                                    └─ requires F-9, F-13
+
+  COMPARISON  (everything below is DONE except C-8/C-9/C-10/C-12/C-13)
+  C-2 pricing isolation ─► C-3 PriceProposal ─► C-4 bargaining engine ─► C-7 buyer surface
+                                                     ▲
+                                              C-5 mandate ─► C-6 Seller Center ─► C-8 store default
+  C-12 price history recorder ──► C-9 Flash Deals ──► D-7 price-drop alerts
+  C-10 ADR-007 cross-seller ◄── worthless without ── S-13 catalogue breadth
+  C-11 best-deals surface   ◄── same dependency ────┘
+
+  DEMAND  (nothing designed)
+  F-18 notifications ──┬──► D-6 alerts/watchlists
+                       ├──► D-7 price-drop alerts  (also needs C-12)
+                       ├──► D-1 Wanted             (sellers must be reachable)
+                       └──► D-9 saved searches     (also needs F-11 search)
+  F-11 search ─────────┬──► D-2 Copilot
+                       └──► D-9 saved searches
+  F-19 analytics ──────┬──► D-3 personalized discovery
+                       └──► every success metric in this document
+  D-1 Wanted ──► D-10 demand aggregation ──► feeds S-12/S-13 sourcing
+```
+
+**Three dependency facts worth reading twice.**
+
+1. **F-9 gates the value of all of Comparison.** Deal Check, PriceProposal and Flash Deals
+   negotiate prices that cannot currently be paid with real money.
+2. **F-18 gates four of ten Demand items** — and uBid cannot send an order confirmation today.
+3. **C-12 is cheap, unstarted, and irreversible.** Price history cannot be back-filled;
+   both Flash Deals (C-9) and price-drop alerts (D-7) depend on it.
+
+---
+
+# 6. Where the holes are
+
+### 6.1 Engine balance
+
+| Engine | Frozen | Built | Designed | Recorded / Not started | Buyer-facing surfaces that are placeholders |
+|---|---|---|---|---|---|
+| **Supply** | 6 (S-1…S-5, S-7) | — | 1 (S-6, design not in repo) | 6 | 0 |
+| **Comparison** | 6 (C-2…C-7) | 2 (C-1, C-11) | 2 (C-8 parked, C-9) | 3 | 2 (`/flash-deals`, `/make-an-offer`) |
+| **Demand** | **0** | 2 shells (D-4, D-5) | **0** | 9 | 3 (`/wanted`, `/price-drops`, `/live`) |
+| **Foundation** | 8 (F-1…F-4, F-7, F-16, F-17, F-21) | 7 (several unproven) | 0 | **9 not started, incl. payments, payouts, notifications, search, analytics, durability** | — |
+
+### 6.2 Are we overbuilding Comparison while Demand is empty?
+
+**Yes — and the evidence is sharper than a status count.**
+
+- Comparison holds **six frozen baselines and 145 proven assertions**. Demand holds **zero
+  designs**, two placeholder shells and five `ComingSoon` pages.
+- Comparison's engine is proven on a catalogue of **50 products in 1 of 13 departments**.
+  Deal Check answers "can uBid get you a better price on this item"; ADR-007 would answer
+  "which seller gives the best price" — on a catalogue where that question is nearly
+  always trivial. **The Comparison engine is ahead of the catalogue it compares.**
+- Every Comparison outcome ends at a checkout that **cannot take real money** (F-9).
+- Meanwhile the buyer-facing storefront already **advertises five demand mechanisms uBid
+  has not built**, honestly labelled `soon`.
+
+The imbalance is not that Comparison work was wrong — it is proven, frozen and reusable.
+The imbalance is that **the next unit of Comparison work has a lower marginal return than
+almost anything in Supply, Demand or Foundation**, because Comparison's constraint is no
+longer engineering. It is catalogue breadth and money rails.
+
+### 6.3 The holes, stated plainly
+
+1. **uBid cannot take a payment or pay a seller.** (F-9, F-10)
+2. **uBid cannot send a message to anyone.** No order confirmation, and no possible alert loop. (F-18)
+3. **The catalogue is one department wide.** 12 of 13 departments are empty. (S-13)
+4. **Demand has no design at all** — the weakest engine is also the only one with nothing on the drawing board.
+5. **Nothing is measured.** No analytics; most success metrics in this document are currently unmeasurable. (F-19)
+6. **The whole build is on one disk** with no uBid remote. (F-22)
+7. **Two designs exist only in agent memory** — the product matcher (S-6) and Flash Deals (C-9). Both should become ADRs.
+8. **Price history is not being recorded**, and cannot be recovered later. (C-12)
+
+---
+
+# 7. Proposed prioritization — for owner selection, NOT a selection
+
+Scored by `traffic impact × transaction impact × seller impact × strategic differentiation
+÷ engineering/commercial cost`, each factor 1–5 from the evidence above. **These scores are
+a proposal by Claude, not owner rulings**, and §6.3 item 5 applies: without analytics
+(F-19) they are judgement, not measurement.
+
+**Read the two columns separately.** The `#` column is the recommended order. The `Score`
+column is the raw formula output. They deliberately disagree — where they do, the reason
+is given in the row, and §7's closing note explains why.
+
+| # | Candidate | Traffic | Txn | Seller | Diff. | Cost | Score | Why |
+|---|---|---|---|---|---|---|---|---|
+| 1 | **F-9 + F-10 — payments & payouts** | 1 | 5 | 5 | 1 | 3 | **8.3** | Nothing else converts to money without it. Not differentiating — that is the point: it is table stakes uBid does not have. |
+| 2 | **S-12 + S-13 — Essentials & catalogue breadth** | 5 | 4 | 4 | 5 | 4 | **100** | Highest strategic score on the board. Directly serves "check uBid first" and is the only candidate that generates *habitual* traffic. Cost is commercial, not engineering. |
+| 3 | **F-18 — notifications** | 3 | 3 | 3 | 1 | 1 | **27** | Cheap. Unblocks four Demand items and fixes the fact that buyers receive nothing after ordering. |
+| 4 | **C-12 — price history recorder** | 1 | 2 | 2 | 3 | 1 | **12** | Very cheap, irreversible if delayed, unblocks C-9 and D-7. |
+| 5 | **D-1 — Wanted** | 4 | 3 | 4 | 5 | 4 | **60** | The only Demand item that also produces supply intelligence. Needs F-18 first. |
+| 6 | **F-22 — durability** | 1 | 1 | 1 | 1 | 1 | **1** | Score is meaningless here; it is insurance. Do it because losing the disk loses everything, not because it ranks. |
+| 7 | **C-9 — Flash Deals** | 3 | 3 | 3 | 3 | 2 | **40.5** | Close to done and genuinely good — but it deepens the strongest engine and needs C-12 plus a commission ruling. |
+| 8 | **F-11 — search** | 2 | 2 | 2 | 1 | 3 | **2.7** | Low now at 50 products; rises steeply with S-13. Sequence it *after* catalogue growth, not before. |
+| 9 | **F-12 — reviews/reputation** | 2 | 3 | 3 | 2 | 2 | **18** | Trust infrastructure; needs real orders to be worth anything. |
+| 10 | **C-10 — ADR-007 cross-seller** | 2 | 3 | 2 | 4 | 5 | **9.6** | Strong long-term differentiation, near-zero value on today's catalogue. **Remains NOT STARTED.** |
+
+**What the ranking says, in one line:** the two highest-value moves are **money rails
+(F-9/F-10)** and **catalogue breadth via Essentials (S-12/S-13)** — one Foundation, one
+Supply. **The highest-scoring Comparison candidate ranks seventh.**
+
+A note on reading these scores honestly: S-12 and D-1 score highest partly because
+"strategic differentiation" rewards things nobody else does, while F-9 scores 1 there
+because everyone has payments. That is the formula working as intended — but F-9 is
+listed first anyway, because a differentiated marketplace that cannot take money is not
+a marketplace. **Ranking is not sequencing.**
+
+---
+
+# 8. Frozen baselines register — do not modify without a ruling
+
+| Baseline | Commit | Freeze record | Assertions |
+|---|---|---|---|
+| uBid Storefront V1 | `aea77356` | approved baseline | — |
+| Canonical taxonomy | `0266c8bf` | `ADR-003` | — |
+| CSV import baseline | `f55e3b6` | `ADR-002` | — |
+| Importer Golden Slice | `e7ec45b`, `afc6577`, `7a945a0` | `ADR-002` | — |
+| Pricing isolation | `085caaa3`, `c38dc6b6` | in Phase 2A freeze | — |
+| Shopify Phase 2A | `d6c83b30` | `31a954dc` / `PHASE-2A-SHOPIFY-FREEZE.md` | 39/39 |
+| PriceProposal V1 | `75115ee8` | in Deal Check freeze | 34/34 |
+| Deal Check V1 | `b4c9af63` | `2d8bc003` / `DEAL-CHECK-V1-FREEZE.md` | 28/28 |
+| uBid Seller Center | `9b58817c` | `2d8bc003` | 18/18 |
+| Marketplace regression | — | both freeze records | 26/26 |
+
+**Total at the current baseline: 145 assertions green.** Catalogue 50 / 1,107 / 250, zero
+residual mandates.
+
+**ADR-007 remains `RECORDED, NOT STARTED`.**
+
+---
+
+# 9. Amendment rules
+
+1. A status may only change with an evidence line: a commit, a freeze record, or a
+   reproducible probe.
+2. Adding an item requires an objective, a success metric and the rulings it needs.
+   An item without a success metric cannot be prioritized and should not be scheduled.
+3. Promoting `DESIGNED (UNVERIFIED)` to `DESIGNED` requires the design to exist **in this
+   repository** as an ADR. Two items are waiting on this: S-6 and C-9.
+4. When a lane freezes, its freeze record links here and this board is updated in the same
+   commit — so the two never drift apart again.

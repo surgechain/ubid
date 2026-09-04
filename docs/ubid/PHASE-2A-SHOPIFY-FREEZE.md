@@ -163,3 +163,4 @@ future runs or acceptance evidence becomes progressively harder to trust.
 Shopee · WooCommerce · AI Store Scan · Flash Deals · Make an Offer · Wanted · Copilot.
 
 The next step is selected from the master roadmap, not chosen ad hoc.
+The master roadmap is [`UBID-MASTER-ROADMAP.md`](./UBID-MASTER-ROADMAP.md).
