@@ -594,18 +594,25 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   - Cloudflare is orange-cloud + Full: the origin must answer on :443 or the site returns 521.
 - **Rulings required** None.
 
-### F-22 · Durability of the uBid build itself  ⚠ **MITIGATED — NOT CLOSED**
-- **Status** `PARTIAL` · **Engine** Foundation
-- **Record** [`PRESERVATION.md`](./PRESERVATION.md) — what is covered, how it was verified, and what is not.
-- **Evidence** `git remote -v` returns **only upstream `github.com/mercurjs/mercur`**. The uBid work lives on branch `ubid/storefront-v1` with **27 commits that existed on this disk and nowhere else** — including every frozen baseline: `d6c83b30`, `085caaa3`, `75115ee8`, `b4c9af63`, `9b58817c`, `2d8bc003`. The database and `file-local` media are likewise single-disk.
-- **Depends on** —
+### F-22 · Durability of the uBid build itself  ✅ **CLOSED**
+- **Status** `CLOSED` · **Engine** Foundation
+- **Record** [`PRESERVATION.md`](./PRESERVATION.md) — artifacts, hashes, how each was verified, and the two limitations that remain.
 - **Objective** The frozen baselines survive the loss of one machine.
-- **Success metric** A restore from off-box, verified by hash, that compiles.
-- **Rulings required** Where uBid's own remote lives; whether the repo may be pushed to a hosted remote at all, and if so private/where.
-- **Do not cross** Do not push before the owner rules on hosting — but do not leave it single-disk either.
-- **Progress** A verified off-box bundle of all 27 uBid commits now exists on a second machine — restored by `git clone`, **27/27** commits and all **18** frozen baselines present, sha256 identical on both sides. The systemd units are now tracked under `ops/systemd/`; the nginx vhost under `ops/nginx/` is byte-identical to the live copy. Refresh with `ops/backup/ubid-backup.sh`.
-- **Note** A pre-existing bundle dated 2 September held only **7 of 27** commits — it was missing every Shopify, PriceProposal, Deal Check and Seller Center baseline. A snapshot rots silently; that is why the refresh is now a script.
-- **Still exposed** The **database** (sellers, taxonomy, orders, price lists), uploaded media, and the untracked `.env` secrets are still single-disk. A **compile from the restore** has not been run, so the success metric above is not yet met.
+- **Success metric** A restore from off-box, verified by hash, that compiles. **Met.**
+- **Evidence**
+  - **Source** — `github.com/surgechain/ubid` (private): 2 branches, 156 tags, 166 refs. Verified by cloning **back from GitHub**: HEAD `bab42dbd`, **28/28** uBid commits, all 28 frozen baselines resolve, `git fsck` clean, and the cloned tree `1b051b7954cbbd33…` is **byte-identical to the live working tree**. No history was rewritten.
+  - **Database** — encrypted off-box (`24b0d092…`), decrypted on a second machine to the recorded plaintext hash (`13a120d9…`), restored into a cluster built by `initdb`, and compared to live: **identical, 0 differences** across 215 tables, 45 sellers, 107 products, the 13 canonical departments, 3 460 prices, 111 orders, content checksums, and the whole schema shape. The comparison was itself controlled — a 1-unit price change turned it red.
+  - **Media** — `static/` 66 files / 81 901 537 bytes, encrypted, restored off-box, **66/66** matched against the per-file manifest.
+  - **Build** — `bun install` + **12/12 workspace packages** from the restore alone, including `packages/core/.medusa/server` (1 945 files) and `packages/vendor/dist/extension-targets.js`.
+- **Tooling** `ops/backup/ubid-{backup,db-backup,media-backup,restore}.sh`. Only the **public** half of the preservation key is on the server, so it can make a backup it cannot itself read — verified, not assumed.
+- **Rulings received** uBid's remote is the private `surgechain/ubid`; database and media may go off-box **encrypted**. Both were open on this card and are now answered.
+- **🚨 Two traps worth carrying forward**
+  1. **A PAT can never push this repo.** Upstream Mercur ships six `.github/workflows/` files and 25 commits touch them, so GitHub rejects any token without `workflow` permission — retrying the token cannot help. An **SSH deploy key is exempt**; that is what completed the push.
+  2. **The panel packages die in the dts step**, `ERR_WORKER_OUT_OF_MEMORY`, *after* the ESM bundle reports success — so the log looks green while `extension-targets.js` is silently never written. `NODE_OPTIONS=--max-old-space-size=6144`; admin's dts takes ~393 s.
+- **Still exposed (named, not hidden)**
+  - 🚨 The backup **private key exists in one place only** (`~/.ubid-backup-gnupg` off-box). Lose it and the encrypted database and media are unrecoverable. Needs a second custody location.
+  - `.env` values remain off-box by ruling — key names and hashes are recorded, values are not.
+  - Both copies are online hosts; this survives a disk, not a credential compromise across both.
 
 ### F-23 · Mobile / responsive experience
 - **Status** `BUILT — UNVERIFIED` · **Engine** Foundation
@@ -714,7 +721,7 @@ longer engineering. It is catalogue breadth and money rails.
 3. **The catalogue is one department wide.** 12 of 13 departments are empty. (S-13)
 4. **Demand has no design at all** — the weakest engine is also the only one with nothing on the drawing board.
 5. **Nothing is measured.** No analytics; most success metrics in this document are currently unmeasurable. (F-19)
-6. **The database is still on one disk** — the *code* now has a verified off-box bundle, but sellers, taxonomy and orders do not. Still no uBid remote. (F-22, [`PRESERVATION.md`](./PRESERVATION.md))
+6. ~~**The database is still on one disk**~~ — **closed.** Source is on `surgechain/ubid`, database and media are encrypted off-box and restore-verified on a second machine, and the restore compiles. What remains is the backup key's single custody. (F-22, [`PRESERVATION.md`](./PRESERVATION.md))
 7. **Two designs exist only in agent memory** — the product matcher (S-6) and Flash Deals (C-9). Both should become ADRs.
 8. **Price history is not being recorded**, and cannot be recovered later. (C-12)
 
@@ -738,7 +745,7 @@ is given in the row, and §7's closing note explains why.
 | 3 | **F-18 — notifications** | 3 | 3 | 3 | 1 | 1 | **27** | Cheap. Unblocks four Demand items and fixes the fact that buyers receive nothing after ordering. |
 | 4 | **C-12 — price history recorder** | 1 | 2 | 2 | 3 | 1 | **12** | Very cheap, irreversible if delayed, unblocks C-9 and D-7. |
 | 5 | **D-1 — Wanted** | 4 | 3 | 4 | 5 | 4 | **60** | The only Demand item that also produces supply intelligence. Needs F-18 first. |
-| 6 | **F-22 — durability** | 1 | 1 | 1 | 1 | 1 | **1** | Score is meaningless here; it is insurance. **Code bundle done** — database and a compile-from-restore remain. |
+| 6 | **F-22 — durability** | 1 | 1 | 1 | 1 | 1 | **1** | Score is meaningless here; it is insurance. **CLOSED** — source on a private remote, database + media encrypted off-box and restore-verified, 12/12 packages build from the restore. |
 | 7 | **C-9 — Flash Deals** | 3 | 3 | 3 | 3 | 2 | **40.5** | Close to done and genuinely good — but it deepens the strongest engine and needs C-12 plus a commission ruling. |
 | 8 | **F-11 — search** | 2 | 2 | 2 | 1 | 3 | **2.7** | Low now at 50 products; rises steeply with S-13. Sequence it *after* catalogue growth, not before. |
 | 9 | **F-12 — reviews/reputation** | 2 | 3 | 3 | 2 | 2 | **18** | Trust infrastructure; needs real orders to be worth anything. |
