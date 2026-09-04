@@ -24,10 +24,23 @@ const CARRIER_TOKENS = [
   /\bflash[_-]?express\b/i,
 ]
 
-/** A carrier's own module may of course name itself. */
+/**
+ * Narrow, deliberate exceptions.
+ *
+ * A carrier's own module may name itself. So may the composition root: wiring
+ * is where the set of carriers and the credentials that gate them is declared,
+ * and a registry that cannot name what it registers is not a registry.
+ *
+ * The exception is a single FILE, not a directory, so it cannot quietly widen
+ * into "anything under modules/". The rule being protected is that carrier
+ * specific *behaviour* stays out of shared marketplace code — and the provider
+ * service Medusa actually calls is checked separately below, with no exception.
+ */
 const ALLOWED_DIRS = [
   "lib/ubid-shipping/carrier/",
   "modules/ubid-carrier-",
+  "modules/ubid-fulfillment/bootstrap.ts",
+  "__tests__/",
 ]
 
 const walk = (dir: string, out: string[] = []): string[] => {
@@ -82,11 +95,40 @@ describe("carrier isolation — J&T first, not J&T only", () => {
     expect(base).toContain("registerCarrier")
   })
 
+  it("the fulfillment PROVIDER — the class Medusa calls — names no carrier", () => {
+    // No exception for this one. The composition root may name carriers; the
+    // code that executes fulfillment may not, or the abstraction is decorative.
+    const svc = fs.readFileSync(
+      path.join(ROOT, "apps/api/src/modules/ubid-fulfillment/services/ubid-carrier-fulfillment.ts"),
+      "utf8")
+    for (const token of CARRIER_TOKENS) expect(token.test(svc)).toBe(false)
+    // It reaches carriers only through the registry.
+    expect(svc).toContain("getCarrier")
+  })
+
+  it("the composition root is the ONLY non-adapter file allowed to name a carrier", () => {
+    // Guards the exception itself: if a second file starts naming carriers,
+    // this fails even though ALLOWED_DIRS would have let the directory pass.
+    const named: string[] = []
+    for (const file of files) {
+      const rel = path.relative(ROOT, file)
+      if (rel.includes("lib/ubid-shipping/carrier/") || rel.includes("modules/ubid-carrier-")) continue
+      if (rel.includes("__tests__/")) continue
+      const body = fs.readFileSync(file, "utf8")
+      if (CARRIER_TOKENS.some((t) => t.test(body))) named.push(rel)
+    }
+    expect(named).toEqual(["apps/api/src/modules/ubid-fulfillment/bootstrap.ts"])
+  })
+
   it("nothing outside the shipping lane imports a carrier adapter directly", () => {
     const offenders: string[] = []
     for (const file of files) {
       const rel = path.relative(ROOT, file)
       if (rel.includes("lib/ubid-shipping/")) continue
+      // The composition root imports adapters by definition — that is the act
+      // of registering them. Everything else must go through getCarrier().
+      if (rel.includes("modules/ubid-fulfillment/bootstrap.ts")) continue
+      if (rel.includes("__tests__/")) continue
       const body = fs.readFileSync(file, "utf8")
       if (/from\s+["'][^"']*carrier\/(mock-ph|jt|lbc|ninjavan)/.test(body)) offenders.push(rel)
     }

@@ -639,6 +639,16 @@ export type Routes = {
             };
         };
         custom: typeof import("../src/api/store/custom/route");
+        dealCheck: typeof import("../src/api/store/deal-check/route");
+        priceProposals: typeof import("../src/api/store/price-proposals/route") & {
+            $id: {
+                accept: typeof import("../src/api/store/price-proposals/[id]/accept/route");
+                withdraw: typeof import("../src/api/store/price-proposals/[id]/withdraw/route");
+            };
+        };
+        ubid: {
+            highlights: typeof import("../src/api/store/ubid/highlights/route");
+        };
     };
     vendor: {
         campaigns: typeof import("@mercurjs/core/api/vendor/campaigns/route") & {
@@ -925,5 +935,58 @@ export type Routes = {
         };
         stores: typeof import("@mercurjs/core/api/vendor/stores/route");
         uploads: typeof import("@mercurjs/core/api/vendor/uploads/route");
+        bargainingMandate: typeof import("../src/api/vendor/bargaining-mandate/route") & {
+            history: typeof import("../src/api/vendor/bargaining-mandate/history/route");
+            listings: typeof import("../src/api/vendor/bargaining-mandate/listings/route");
+            pause: typeof import("../src/api/vendor/bargaining-mandate/pause/route");
+        };
+        imports: typeof import("../src/api/vendor/imports/route") & {
+            $id: typeof import("../src/api/vendor/imports/[id]/route") & {
+                commit: typeof import("../src/api/vendor/imports/[id]/commit/route");
+                items: typeof import("../src/api/vendor/imports/[id]/items/route") & {
+                    $itemId: typeof import("../src/api/vendor/imports/[id]/items/[itemId]/route");
+                };
+            };
+        };
+        priceProposals: typeof import("../src/api/vendor/price-proposals/route") & {
+            $id: {
+                accept: typeof import("../src/api/vendor/price-proposals/[id]/accept/route");
+                counter: typeof import("../src/api/vendor/price-proposals/[id]/counter/route");
+                decline: typeof import("../src/api/vendor/price-proposals/[id]/decline/route");
+            };
+            policy: typeof import("../src/api/vendor/price-proposals/policy/route");
+        };
+        shipping: {
+            pickupAddresses: typeof import("../src/api/vendor/shipping/pickup-addresses/route") & {
+                $id: typeof import("../src/api/vendor/shipping/pickup-addresses/[id]/route");
+            };
+            variants: typeof import("../src/api/vendor/shipping/variants/route");
+        };
+        shopify: {
+            connect: typeof import("../src/api/vendor/shopify/connect/route");
+            links: typeof import("../src/api/vendor/shopify/links/route") & {
+                $linkId: {
+                    override: typeof import("../src/api/vendor/shopify/links/[linkId]/override/route");
+                    release: typeof import("../src/api/vendor/shopify/links/[linkId]/release/route");
+                };
+            };
+            sources: typeof import("../src/api/vendor/shopify/sources/route") & {
+                $id: typeof import("../src/api/vendor/shopify/sources/[id]/route") & {
+                    import: typeof import("../src/api/vendor/shopify/sources/[id]/import/route");
+                    sync: typeof import("../src/api/vendor/shopify/sources/[id]/sync/route");
+                };
+            };
+        };
+    };
+    ubid: {
+        payments: {
+            webhook: {
+                $provider: typeof import("../src/api/ubid/payments/webhook/[provider]/route");
+            };
+        };
+        shopify: {
+            callback: typeof import("../src/api/ubid/shopify/callback/route");
+            webhook: typeof import("../src/api/ubid/shopify/webhook/route");
+        };
     };
 };

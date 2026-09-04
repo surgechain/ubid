@@ -62,6 +62,52 @@ module.exports = withMercur({
       },
     },
     {
+      // F-34 · Carrier fulfillment providers.
+      //
+      // Registering a provider is NOT the same as enabling a carrier. Each
+      // instance below fronts one uBid carrier id, and the carrier itself is
+      // only reachable once its credentials are registered at runtime
+      // (src/modules/ubid-fulfillment/bootstrap.ts). Without them every
+      // operation raises CarrierNotConnected, so an unconfigured deployment
+      // cannot quietly ship.
+      //
+      // The upstream `manual` provider stays registered: it is what the 111
+      // existing orders were placed against, and removing it would strand them.
+      resolve: '@medusajs/medusa/fulfillment',
+      options: {
+        providers: [
+          {
+            resolve: '@medusajs/medusa/fulfillment-manual',
+            id: 'manual',
+          },
+          // The mock carrier's provider is not merely disabled in production —
+          // it is ABSENT from the configuration. Two independent gates, matching
+          // the runtime refusal in ubid-fulfillment/bootstrap.ts, so neither a
+          // stray env var nor an edit here alone can put a simulator in front
+          // of real buyers.
+          ...(process.env.UBID_ENABLE_MOCK_CARRIER === 'true' &&
+          process.env.NODE_ENV !== 'production'
+            ? [
+                {
+                  resolve: './src/modules/ubid-fulfillment',
+                  id: 'mock-ph',
+                  options: { carrier: 'mock_ph' },
+                },
+              ]
+            : []),
+          {
+            resolve: './src/modules/ubid-fulfillment',
+            id: 'jt-ph',
+            // ⛔ No adapter yet. The J&T Philippines API specification is
+            // UNVERIFIED (ADR-010 §4) and will not be inferred from the
+            // Indonesian documentation. This entry exists so the seam is
+            // visible and inert, not so it can be used.
+            options: { carrier: 'jt_ph' },
+          },
+        ],
+      },
+    },
+    {
       resolve: '@medusajs/medusa/file',
       options: {
         providers: [

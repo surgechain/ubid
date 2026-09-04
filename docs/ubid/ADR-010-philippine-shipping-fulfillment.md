@@ -524,3 +524,135 @@ match unverified assumptions would quietly become the specification.
 collection introduces a second source of financial truth into a ledger whose
 authority model was frozen around a payment provider, and that is an owner
 ruling (§6.1), not an implementation detail.
+
+---
+
+# 10. Implementation record — Phase B (credential-free) BUILT
+
+Phase B closes every remaining shipping item that needs neither J&T credentials
+nor fabricated production data.
+
+## 10.1 F-34 · Carrier registration through Medusa
+
+Providers are registered in `medusa-config.ts` under `@medusajs/medusa/fulfillment`,
+alongside the upstream `manual` provider (kept — the 111 existing orders were
+placed against it and removing it would strand them). `UbidCarrierFulfillmentService`
+extends Medusa's `AbstractFulfillmentProviderService`, so **Medusa stays the
+fulfillment authority** and this class delegates only carrier-facing work.
+
+**Registering a provider is not enabling a carrier.** Without a registered,
+credentialed carrier every operation raises `CarrierNotConnected` — validate,
+price, create, cancel and label all refuse, while `getFulfillmentOptions` still
+answers so an operator can *see* the provider is inert.
+
+**⛔ No production path reaches the mock.** Two independent gates in two
+independent places: `medusa-config` omits the provider entirely unless
+`UBID_ENABLE_MOCK_CARRIER === 'true'` **and** `NODE_ENV !== 'production'`, and
+`bootstrapCarriers` applies the same pair at runtime. `assertMockNotInProduction`
+refuses startup outright if production is configured with the mock enabled,
+because a simulator would issue waybills for parcels no courier will collect.
+
+**🚨 A real gap the integration suite found, that reading the code did not.**
+Registering a fulfillment provider does **not** stop a seller creating a shipping
+option through it: a flat-price option is created **without the provider's
+`validateOption` ever being consulted**. Bare Medusa returned `201` for an option
+backed by a carrier that does not exist — the marketplace would have sold
+shipping nothing could fulfil. Closed by `refuseUnreachableCarrierOption`, a
+middleware on `POST /vendor/shipping-options`, because that is the layer actually
+on the request path. Recorded as **F-37**.
+
+## 10.2 The lifecycle, proven through the real application path
+
+`integration-tests/http/shipping/vendor/ph-fulfillment-lifecycle.spec.ts` drives
+the actual Mercur HTTP surface — vendor stock locations, fulfillment sets, PH
+service zones, shipping options, offers, a store cart, cart completion, and
+`POST /vendor/orders/:id/fulfillments` — not the carrier library in isolation.
+
+**5/5 passing**, covering: providers are registered with Medusa; a multi-seller
+cart becomes **two independent seller orders**; seller A fulfils through the real
+vendor route; a carrier booking produces an AWB; tracking runs
+`PICKED_UP → IN_TRANSIT → OUT_FOR_DELIVERY → DELIVERED` with `delivered_at`
+stamped; **seller B has zero shipments and can still fulfil afterwards**; RTS
+runs `FAILED_DELIVERY → RETURNING → RETURNED`; and a seller with no PH origin
+cannot book, with **no shipment row written**.
+
+⚠️ **MOCK PROVEN, NOT REAL CARRIER PROVEN.** Every carrier interaction is the
+deterministic mock. Nothing here is evidence that a J&T Philippines shipment has
+ever been created.
+
+**⚠️ A limit of the harness, stated rather than papered over.** The integration
+runner boots Mercur core with `integration-tests/src` as its source root, so
+**`apps/api` routes, middlewares and subscribers are not on its request path**.
+The vendor data-entry routes and the option guard therefore cannot be exercised
+from that suite and are proven in the unit suite instead. This is why F-37 is
+recorded as a finding *and* separately unit-tested, rather than asserted in the
+integration spec where it would silently prove nothing.
+
+## 10.3 F-30 / F-31 · How real data gets in
+
+Entry paths built, **no data fabricated**:
+- `POST /vendor/shipping/pickup-addresses` (+ `[id]`, GET list) — the seller's
+  own origins. Validation refuses a blank barangay, a non-four-digit PH postal
+  code and an unreachable PH phone, and **names the missing field** so a seller
+  is not left to guess one.
+- `POST /vendor/shipping/variants` — measurements. `shippable_state` is
+  **derived**, never accepted from the request except the two deliberate
+  declarations; a client able to post `SHIPPABLE` could declare an unmeasured
+  product shippable, which is the entire defect.
+- `applyImportedShipping` — the import path. Proven end to end: a Shopify variant
+  with grams and no dimensions is stored with its weight and stays **INCOMPLETE**.
+
+**🔑 Editing an address revokes its carrier confirmation** — the address that was
+verified is not the address now stored, so `serviceability` returns to `UNKNOWN`.
+
+**🔑 Seller isolation is enforced twice**, and proven: a scoped `SELECT` and a
+scoped `UPDATE`. Removing either alone changes nothing observable (the other
+holds); removing **both** fails the suite. One seller's attempt on another's
+address returns *not found*, not *forbidden* — the query is scoped, so it cannot
+even observe that the row exists.
+
+**Still owed, and deliberately not invented:** measurements for the 307 real
+variants, and real PH pickup addresses from real sellers. Production
+`ubid_variant_shipping` and `ubid_seller_pickup_address` are both **0 rows**.
+
+## 10.4 F-32 · Test fixtures, not mutated production data
+
+The lifecycle suite creates sellers named `TESTFIXTURE-PH-DO-NOT-USE …` in its
+own throwaway database. **Production's five European sellers were not touched,
+renamed, or relocated to the Philippines.**
+
+## 10.5 F-36 · The harness credential
+
+`.env.test` named `postgres` with the placeholder password `postgres`, which no
+longer authenticates. Because every database-backed spec creates its scratch
+database in `beforeAll`, this failed twenty specs at once with identical auth
+errors — the shape most likely to make someone "fix" working code.
+
+`.env.test` is **tracked in git**, so committing the working password would have
+published a live credential. Instead the file names the working role (`mercur`)
+and **requires the password from the environment**, and `setup.js` now fails
+once, loudly, with the exact command to use. Proof it was the blocker: the
+existing `shipping-profiles` integration suite went **14 failed → 14 passed**.
+
+## 10.6 Evidence
+
+- **296 unit assertions across 20 suites**, all passing
+- **5 integration assertions**, all passing, through the real application path
+- **12 Phase B mutation controls: 10 killed.** The two survivors are equivalent
+  under defence in depth — each seller-scoping layer is unobservable while the
+  other holds — and a combined mutant removing **both** is killed, which is the
+  assertion that actually proves isolation.
+- **0 new lint errors**
+- **Production config boot-verified**: `medusa start` on a spare port reported
+  `Server is ready` and served `/health` 200 with the new fulfillment providers.
+  🚨 The first version of that config referenced `@medusajs/fulfillment-manual`,
+  which **resolves from nowhere in this repo** — it would have broken the API at
+  boot. Caught before commit; the correct specifier is
+  `@medusajs/medusa/fulfillment-manual`.
+
+## 10.7 ⛔ Unchanged
+
+Payments remain parked at `ae0a087a`; the frozen money core is untouched. COD is
+still capability-only — no remittance or ledger logic. Everything requiring the
+J&T Philippines merchant agreement or API specification remains **UNVERIFIED**,
+and nothing verified about J&T Indonesia has been copied into a PH assumption.

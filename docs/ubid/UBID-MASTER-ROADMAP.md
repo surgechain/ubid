@@ -628,7 +628,7 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ---
 
-### F-36 · `integration-tests/.env.test` carries a stale database credential  🧹 **OPEN — ops hygiene**
+### F-36 · `integration-tests/.env.test` carried a stale database credential  ✅ **CLOSED**
 - **Status** `TOOLING` · **Engine** Ops
 - **Evidence** `.env.test` sets `DB_USERNAME=postgres` with a password that the
   server rejects: `psql -U postgres` fails with
@@ -641,8 +641,36 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   "fix" working code.
 - **Workaround in use** run with `DB_USERNAME=mercur DB_PASSWORD=$(cat
   ~/.mercur_dbpass) DB_HOST=127.0.0.1`.
-- **⛔ Not repaired here** — it is test tooling, not the shipping lane, and
-  changing a credential file is the kind of edit that deserves its own pass.
+- **✅ Fixed (Phase B), narrowly.** `.env.test` is **tracked in git**, so
+  committing the working password would have published a live credential.
+  Instead the file names the working role (`mercur`) and **requires the password
+  from the environment**, and `setup.js` fails once, loudly, with the exact
+  command to use rather than twenty times cryptically.
+- **Proof it was the blocker** the existing `shipping-profiles` integration
+  suite went **14 failed → 14 passed** with no change to that suite.
+
+---
+
+### F-37 · Medusa does not gate shipping-option creation on the provider  ✅ **CLOSED (guarded)**
+- **Status** `FOUND BY TEST · GUARDED` · **Engine** Logistics
+- **🚨 Evidence** The Phase B integration suite created a flat-price shipping
+  option against `ubid-carrier_jt-ph` — a provider whose adapter **does not
+  exist** — and Medusa returned **201**. A flat-price option is created without
+  the provider's `validateOption` ever being consulted, so the marketplace would
+  have sold shipping backed by a carrier that cannot be reached.
+- **Why it matters** This is precisely the hole F-34 was opened to close, and
+  registering the provider did not close it. Found by running the path, not by
+  reading the code — the provider's refusal methods all worked exactly as
+  written and were simply never called.
+- **✅ Closed** `refuseUnreachableCarrierOption`, a middleware on
+  `POST /vendor/shipping-options`, refuses any option whose provider maps to an
+  unconnected uBid carrier and states why. It sits at the layer actually on the
+  request path; the provider class is not.
+- **⚠️ Proven in the unit suite, not the integration suite** — the integration
+  runner boots Mercur core with `integration-tests/src` as its source root, so
+  **`apps/api` middlewares are not on its request path**. Asserting the refusal
+  there would have proven nothing; the integration spec instead records bare
+  Medusa's `201` as the documented finding.
 
 ---
 
@@ -661,18 +689,28 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ---
 
-### F-33 · Shipping has never been exercised  ⚠️ **OPEN**
+### F-33 · Shipping has never been exercised  🟡 **MOCK PROVEN · REAL CARRIER STILL UNPROVEN**
 - **Status** `UNPROVEN PATH` · **Engine** Logistics
 - **Evidence** orders 111 · `order_shipping_method` 111 · **fulfillment 0 ·
   return 0**. Every order picked a method; not one was fulfilled. Exactly two
   prices exist — `Express Shipping` at 10 (×69) and at 560 (×42) — all
   `price_type = flat`, all `provider_id = manual_manual`.
-- **Owed** The fulfillment → shipment → delivered → return path exercised end to
-  end, first against a mock carrier (credential-free), then against a real one.
+- **✅ Mock proven (Phase B)** `http/shipping/vendor/ph-fulfillment-lifecycle.spec.ts`
+  drives the REAL application path — vendor stock locations, fulfillment sets, PH
+  service zones, shipping options, offers, store cart, cart completion and
+  `POST /vendor/orders/:id/fulfillments` — **5/5 passing**. A multi-seller cart
+  becomes two independent seller orders; seller A fulfils, books, and tracks
+  through to DELIVERED with `delivered_at` stamped; **seller B has zero shipments
+  and can still fulfil afterwards**; RTS runs to RETURNED; a seller with no PH
+  origin cannot book and **no shipment row is written**.
+- **⚠️ MOCK PROVEN ≠ REAL CARRIER PROVEN.** Every carrier interaction is the
+  deterministic mock. This is not evidence that a J&T shipment has ever existed.
+- **⛔ Still owed** the same lifecycle against a real carrier, and one real
+  delivery plus one real return.
 
 ---
 
-### F-34 · No fulfillment module block in `medusa-config.ts`  ⚠️ **OPEN**
+### F-34 · Carrier registration through Medusa  ✅ **CLOSED — fails closed, proven**
 - **Status** `CONFIG` · **Engine** Logistics
 - **Evidence** `grep -c fulfillment apps/api/medusa-config.ts` → **0**. The
   default module and its `manual` provider run implicitly.
@@ -680,6 +718,23 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   change is where a carrier could be accidentally enabled in production. It must
   be gated on credentials and **fail closed when they are absent**, the rule
   already affirmed for the payments callback token.
+- **✅ Built (Phase B)** `@medusajs/medusa/fulfillment` registered with the
+  upstream `manual` provider (kept — the 111 existing orders used it) plus
+  `ubid-carrier` instances. `UbidCarrierFulfillmentService` extends Medusa's
+  `AbstractFulfillmentProviderService`, so **Medusa stays the fulfillment
+  authority**; there is no parallel uBid fulfillment system.
+- **🔑 Registration ≠ enablement.** With no credentialed carrier, validate,
+  price, create, cancel and label all raise `CarrierNotConnected`, while
+  `getFulfillmentOptions` still answers so an operator can see it is inert.
+- **⛔🔑 No production path reaches the mock** — two independent gates in two
+  independent places (config omits the provider entirely; `bootstrapCarriers`
+  refuses at runtime), and `assertMockNotInProduction` refuses startup outright.
+  Only the exact string `'true'` opts in; `1`, `yes` and `TRUE` do not.
+- **🚨 Boot-verified, and a near miss.** The first version of the config named
+  `@medusajs/fulfillment-manual`, which **resolves from nowhere in this repo** —
+  it would have broken the API at boot. Caught before commit; correct specifier
+  is `@medusajs/medusa/fulfillment-manual`. `medusa start` on a spare port then
+  reported `Server is ready` and served `/health` 200.
 
 ### F-14 · Buyer protection
 - **Status** `NOT STARTED` · **Engine** Foundation
