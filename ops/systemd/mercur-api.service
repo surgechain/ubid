@@ -1,0 +1,18 @@
+[Unit]
+Description=Mercur (Medusa) marketplace API
+After=network.target postgresql.service redis-server.service
+Requires=postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=administrator
+WorkingDirectory=/home/administrator/mercur/apps/api
+EnvironmentFile=/home/administrator/mercur/apps/api/.env
+ExecStart=/home/administrator/.bun/bin/bunx medusa start
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/var/log/mercur-api.log
+StandardError=append:/var/log/mercur-api.err.log
+
+[Install]
+WantedBy=multi-user.target

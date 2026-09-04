@@ -63,7 +63,7 @@ branch `ubid/storefront-v1`, HEAD `2d8bc003`, working tree clean.
 | Reviews | schema present (Mercur `review` module) · rows 0 |
 | Search | no search module in `apps/api/medusa-config.ts`; Algolia code exists only in `packages/registry` (upstream, unwired); no search keys in any `.env` |
 | Services | `mercur-api.service`, `mercur-storefront.service`, `nginx.service` all active; `/health` 200, `/seller` 301, storefront 307 |
-| Git remotes | `origin` = `github.com/mercurjs/mercur` (upstream). **No uBid remote. 26 commits exist on this disk only.** |
+| Git remotes | `origin` = `github.com/mercurjs/mercur` (upstream). **No uBid remote.** 27 uBid commits; code now has a verified off-box bundle (see [`PRESERVATION.md`](./PRESERVATION.md)), the database does not. |
 
 Two corrections made while gathering this evidence, recorded so the numbers are not
 re-derived wrongly later:
@@ -594,15 +594,18 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   - Cloudflare is orange-cloud + Full: the origin must answer on :443 or the site returns 521.
 - **Rulings required** None.
 
-### F-22 · Durability of the uBid build itself  ⚠ **UNMITIGATED RISK**
-- **Status** `NOT STARTED` · **Engine** Foundation
-- **Evidence** `git remote -v` returns **only upstream `github.com/mercurjs/mercur`**. The uBid work lives on branch `ubid/storefront-v1` with **26 commits that exist on this disk and nowhere else** — including every frozen baseline: `d6c83b30`, `085caaa3`, `75115ee8`, `b4c9af63`, `9b58817c`, `2d8bc003`. The database and `file-local` media are likewise single-disk.
+### F-22 · Durability of the uBid build itself  ⚠ **MITIGATED — NOT CLOSED**
+- **Status** `PARTIAL` · **Engine** Foundation
+- **Record** [`PRESERVATION.md`](./PRESERVATION.md) — what is covered, how it was verified, and what is not.
+- **Evidence** `git remote -v` returns **only upstream `github.com/mercurjs/mercur`**. The uBid work lives on branch `ubid/storefront-v1` with **27 commits that existed on this disk and nowhere else** — including every frozen baseline: `d6c83b30`, `085caaa3`, `75115ee8`, `b4c9af63`, `9b58817c`, `2d8bc003`. The database and `file-local` media are likewise single-disk.
 - **Depends on** —
 - **Objective** The frozen baselines survive the loss of one machine.
 - **Success metric** A restore from off-box, verified by hash, that compiles.
 - **Rulings required** Where uBid's own remote lives; whether the repo may be pushed to a hosted remote at all, and if so private/where.
 - **Do not cross** Do not push before the owner rules on hosting — but do not leave it single-disk either.
-- **Note** Every "PROVEN / FROZEN" line in this document currently depends on one unbacked disk.
+- **Progress** A verified off-box bundle of all 27 uBid commits now exists on a second machine — restored by `git clone`, **27/27** commits and all **18** frozen baselines present, sha256 identical on both sides. The systemd units are now tracked under `ops/systemd/`; the nginx vhost under `ops/nginx/` is byte-identical to the live copy. Refresh with `ops/backup/ubid-backup.sh`.
+- **Note** A pre-existing bundle dated 2 September held only **7 of 27** commits — it was missing every Shopify, PriceProposal, Deal Check and Seller Center baseline. A snapshot rots silently; that is why the refresh is now a script.
+- **Still exposed** The **database** (sellers, taxonomy, orders, price lists), uploaded media, and the untracked `.env` secrets are still single-disk. A **compile from the restore** has not been run, so the success metric above is not yet met.
 
 ### F-23 · Mobile / responsive experience
 - **Status** `BUILT — UNVERIFIED` · **Engine** Foundation
@@ -711,7 +714,7 @@ longer engineering. It is catalogue breadth and money rails.
 3. **The catalogue is one department wide.** 12 of 13 departments are empty. (S-13)
 4. **Demand has no design at all** — the weakest engine is also the only one with nothing on the drawing board.
 5. **Nothing is measured.** No analytics; most success metrics in this document are currently unmeasurable. (F-19)
-6. **The whole build is on one disk** with no uBid remote. (F-22)
+6. **The database is still on one disk** — the *code* now has a verified off-box bundle, but sellers, taxonomy and orders do not. Still no uBid remote. (F-22, [`PRESERVATION.md`](./PRESERVATION.md))
 7. **Two designs exist only in agent memory** — the product matcher (S-6) and Flash Deals (C-9). Both should become ADRs.
 8. **Price history is not being recorded**, and cannot be recovered later. (C-12)
 
@@ -735,7 +738,7 @@ is given in the row, and §7's closing note explains why.
 | 3 | **F-18 — notifications** | 3 | 3 | 3 | 1 | 1 | **27** | Cheap. Unblocks four Demand items and fixes the fact that buyers receive nothing after ordering. |
 | 4 | **C-12 — price history recorder** | 1 | 2 | 2 | 3 | 1 | **12** | Very cheap, irreversible if delayed, unblocks C-9 and D-7. |
 | 5 | **D-1 — Wanted** | 4 | 3 | 4 | 5 | 4 | **60** | The only Demand item that also produces supply intelligence. Needs F-18 first. |
-| 6 | **F-22 — durability** | 1 | 1 | 1 | 1 | 1 | **1** | Score is meaningless here; it is insurance. Do it because losing the disk loses everything, not because it ranks. |
+| 6 | **F-22 — durability** | 1 | 1 | 1 | 1 | 1 | **1** | Score is meaningless here; it is insurance. **Code bundle done** — database and a compile-from-restore remain. |
 | 7 | **C-9 — Flash Deals** | 3 | 3 | 3 | 3 | 2 | **40.5** | Close to done and genuinely good — but it deepens the strongest engine and needs C-12 plus a commission ruling. |
 | 8 | **F-11 — search** | 2 | 2 | 2 | 1 | 3 | **2.7** | Low now at 50 products; rises steeply with S-13. Sequence it *after* catalogue growth, not before. |
 | 9 | **F-12 — reviews/reputation** | 2 | 3 | 3 | 2 | 2 | **18** | Trust infrastructure; needs real orders to be worth anything. |
