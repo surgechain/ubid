@@ -630,6 +630,35 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 - **Rulings required** Whether a formal review is scheduled before real payments (F-9).
 - **Do not cross** Price, authority and identity are resolved server-side from the record, never from the request.
 
+### 🔒 PHASE 1 FINANCIAL-CORE BASELINE — FROZEN AT `f83e9e7d`
+
+Payments, bargaining, SellerOffers and seller balances now intersect. This
+commit is the baseline they intersect *on*, and a provider integration must not
+quietly move it.
+
+**Frozen surface** — `ops/migrations/2026-09-04-ubid-ledger.sql`,
+`apps/api/src/lib/ubid-ledger/`, `packages/core/src/api/vendor/payments/`
+(refund-authority, capture-authority, validators, both routes).
+
+**Proven at freeze** — 63/63 unit assertions across 8 suites, 45/45 money
+integration assertions across 7 suites, and **9/9 mutation controls killed**, so
+the guards are what make the tests pass rather than the tests passing anyway.
+PHP 10,000 reconciles to A ₱5,400 / B ₱3,600 / commission ₱1,000 with a zero
+remainder, and ledger UPDATE and DELETE both raise.
+
+**⛔ The invariants a provider integration may not weaken**
+1. A seller never captures a shared payment.
+2. A seller refunds only within their own economic allocation.
+3. Balance is derived from entries; there is no settable balance.
+4. Idempotency is a DDL constraint, never an application check.
+5. Money is signed integer minor units end to end.
+6. Attribution comes from order economics, never from provider capture rows.
+7. A refund after payout is a compensating debit, never a rewrite.
+
+**Changing any of the above requires a ruling, not a refactor.** If a provider
+integration appears to need one relaxed, that is a finding about the provider or
+the integration design — report it rather than loosening the core.
+
 ### The money-authority separation  🔒 **GOVERNING PRINCIPLE**
 
 Five lines, and every payment decision in uBid is checked against them. They are
@@ -670,7 +699,7 @@ seller", we lose the ability to notice that it is wrong.
 - **Deferred, not refused** If partial provider capture is ever proven to map
   onto seller-specific economic ownership, that is a separate design.
 
-### F-26 · The docs describe a payout pipeline that does not exist  ⚠ **OPEN**
+### F-26 · The docs describe a payout pipeline that does not exist  ⚖️ **RESOLVED IN DESIGN — doc fix pending**
 - **Status** `DOCUMENTATION DEFECT` · **Engine** Money
 - **Evidence** `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` both describe a
   capture-check job every 15 minutes, a daily payout job at 1 AM UTC, and a
@@ -680,8 +709,19 @@ seller", we lose the ability to notice that it is wrong.
   `integration-tests/`. All payout API routes are `GET`.
 - **Why it matters** A reader planning payouts would reasonably believe the
   pipeline is built and only needs a provider. It is not built.
-- **Do not cross** Correct these two files when the payout trigger is built
-  (ADR-008 sequence step 5), not before — so the docs describe what shipped.
+- **Resolution (ADR-009 §6)** The documented jobs are **not** what gets built.
+  Capture posting is **event-driven** from a verified provider webhook; a
+  15-minute poll would be slower, would duplicate what the webhook already
+  reports, and would invite the double-posting the idempotency keys exist to
+  prevent. What is genuinely needed is a **reconciliation sweep** — for a
+  different reason than the old job: Xendit stops retrying after 24 hours and
+  **never retries an event it marked Timeout**, so the sweep is a safety net
+  over a push pipeline, not the pipeline itself. Payout cadence is a business
+  decision, not a 1 AM cron.
+- **Do not cross** `PRODUCT.md` and `ARCHITECTURE.md` are corrected **after**
+  the trigger ships, so they describe what exists. Writing cron jobs to make
+  stale documentation true would be building the wrong system to satisfy a
+  sentence.
 
 ---
 
