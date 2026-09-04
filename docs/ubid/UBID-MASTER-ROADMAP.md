@@ -540,7 +540,7 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ---
 
-### F-30 · No product is shippable — zero weight, zero dimensions  🚨🚨 **OPEN — blocks every carrier**
+### F-30 · No product is shippable — zero weight, zero dimensions  🔧 **INFRASTRUCTURE BUILT · CATALOGUE DATA OWED**
 - **Status** `HARD BLOCKER · CREDENTIAL-FREE` · **Engine** Logistics
 - **Evidence** `product_variant`: **307 total · weight 0 · length 0 · width 0 ·
   height 0**. Not "some missing" — not one variant of 307 has any of the four.
@@ -554,10 +554,26 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   carrier-rated shipping option.
 - **🔑 Not J&T work.** This blocks LBC, Ninja Van and 2GO identically. It is
   catalogue data, and it is the largest item in the lane.
+- **✅ Built (Phase A)** `ubid_variant_shipping` with canonical integer units
+  (grams, millimetres), an explicit `shippable_state`, a stated `source`, and a
+  DDL constraint that makes `SHIPPABLE` unclaimable without all four
+  measurements **and** a real source. Publish gate names the missing field
+  rather than just refusing. Shopify import maps grams, kilograms, pounds and
+  ounces and **drops an unrecognised unit rather than guessing** — a pound read
+  as a kilogram is a 2.2× error that looks plausible.
+- **🔑🔑 A weight WITHOUT dimensions stays INCOMPLETE.** Tempting to accept,
+  and wrong: no dimensions means no volumetric weight, and for a light bulky
+  parcel — which is this catalogue's entire footwear stock — volumetric is the
+  number that bills.
+- **⛔ Still owed** the measurements themselves for 307 variants. Deliberately
+  NOT invented to make tests pass: an invented weight produces a quote the
+  carrier will not honour, and the courier re-weighs at pickup. Production
+  `ubid_variant_shipping` is **0 rows** and `product_variant` still measures
+  **307 / 0 / 0**.
 
 ---
 
-### F-31 · There is no Philippine origin address anywhere  🚨🚨 **OPEN — blocks every carrier**
+### F-31 · There is no Philippine origin address anywhere  🔧 **MODEL BUILT · SELLER DATA OWED**
 - **Status** `HARD BLOCKER · CREDENTIAL-FREE` · **Engine** Logistics
 - **Evidence** The `seller` table has **no address columns** (23 columns
   audited — name, handle, email, logo, currency_code, status, phone, … and no
@@ -571,6 +587,62 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   (region / province / city / barangay)**, Seller Center UI, serviceability
   check. Deliberately not columns on `seller`: a seller may ship from several
   origins later, and one-address-per-seller would have to be undone.
+- **✅ Built (Phase A)** `ubid_seller_pickup_address` with the four-level PH
+  hierarchy, contact name and phone, per-carrier location codes (codes, never
+  secrets), and serviceability state. DDL refuses a blank barangay for PH,
+  refuses a self-asserted `SERVICEABLE` without a verification timestamp, and
+  allows only one default origin per seller. `assertOriginUsable` **fails
+  closed**: no origin, an incomplete origin, or `UNKNOWN` serviceability all
+  refuse before any carrier is called.
+- **🔑 UNKNOWN is refused as firmly as NOT_SERVICEABLE** — "we have not checked"
+  is not "it is fine".
+- **⛔ Still owed** real pickup addresses from real Philippine sellers.
+  Production `ubid_seller_pickup_address` is **0 rows**.
+
+---
+
+### F-35 · Carrier abstraction + mock PH carrier  ✅ **BUILT AND PROVEN (credential-free)**
+- **Status** `PROVEN AGAINST A MOCK · AWAITING A REAL CARRIER` · **Engine** Logistics
+- **Built** `lib/ubid-shipping/carrier/{base,normalize,mock-ph}.ts`, plus the
+  event inbox, processing, rating and booking modules. Medusa's
+  `AbstractFulfillmentProviderService` remains the fulfillment authority; this
+  is the narrow carrier-facing seam behind it, **not** a parallel system.
+- **Evidence** 91 assertions across 3 suites; **19/19 mutation controls
+  killed**; 5 tables live in production at 0 rows.
+- **🔑🔑 The isolation promise is executable, not prose.** A guard scans every
+  file under `apps/api/src` for carrier tokens (`j&t`, `jtexpress`, `JT_*`,
+  `ninjavan`, `lbc_express`, `flash_express`) and fails if one appears outside
+  a carrier's own module. Its **positive control caught a vacuous version of
+  itself**: the first `ROOT` path was one directory short, so the scan walked
+  **0 files and passed**. It now asserts it found source before asserting it
+  found no offenders.
+- **🚨 A real defect the tests caught** — the first `processEvent` ordered
+  same-stage events by comparing the carrier's `occurred_at` to the row's
+  `updated_at`. Two different clocks: a genuine second delivery attempt,
+  timestamped hours earlier by the carrier, read as **stale and was discarded**,
+  so a real re-delivery would silently never appear. Fixed with a
+  `last_event_at` column holding the carrier's own clock.
+- **⛔ Not built** COD settlement — capability flag only, per the ruling. No
+  remittance or ledger logic; courier collection is a second source of
+  financial truth and needs its own ruling.
+
+---
+
+### F-36 · `integration-tests/.env.test` carries a stale database credential  🧹 **OPEN — ops hygiene**
+- **Status** `TOOLING` · **Engine** Ops
+- **Evidence** `.env.test` sets `DB_USERNAME=postgres` with a password that the
+  server rejects: `psql -U postgres` fails with
+  `password authentication failed` using both that password and the `mercur`
+  one, while `psql -U mercur` succeeds and the role **can create databases**.
+- **Why it matters** Every database-backed unit spec creates a scratch database
+  in `beforeAll`. With the stale credential the whole suite fails at setup with
+  20+ identical auth errors, which reads like twenty broken tests rather than
+  one broken credential — the failure mode most likely to make someone
+  "fix" working code.
+- **Workaround in use** run with `DB_USERNAME=mercur DB_PASSWORD=$(cat
+  ~/.mercur_dbpass) DB_HOST=127.0.0.1`.
+- **⛔ Not repaired here** — it is test tooling, not the shipping lane, and
+  changing a credential file is the kind of edit that deserves its own pass.
 
 ---
 

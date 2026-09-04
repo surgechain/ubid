@@ -353,3 +353,174 @@ of whether §2 was designed correctly.
 
 **⛔ Not in scope:** payments (parked at `ae0a087a`), F-27/F-28/F-29,
 marketplace features, Deal Check, Flash Deals.
+
+---
+
+# 9. Implementation record — Phase A (credential-free) BUILT
+
+Everything in §7 that does not require a carrier agreement is built and proven
+against a mock carrier. No credentials, no network calls, no carrier contacted.
+
+## 9.1 What shipped
+
+| Area | Where |
+|---|---|
+| Schema | `ops/migrations/2026-09-04-ubid-shipping.sql` — 5 additive tables |
+| Units | `apps/api/src/lib/ubid-shipping/units.ts` |
+| F-30 shippability | `.../shippability.ts` |
+| F-31 origin | `.../origin.ts` |
+| Carrier contract | `.../carrier/base.ts` |
+| Status normalisation | `.../carrier/normalize.ts` |
+| Mock PH carrier | `.../carrier/mock-ph.ts` |
+| Event inbox | `.../inbox.ts` |
+| Event processing | `.../process.ts` |
+| Rating | `.../quote.ts` |
+| Booking | `.../booking.ts` |
+
+## 9.2 Decisions the implementation forced, and why
+
+**Integer units end to end — grams and millimetres.** The money core learned
+that a float surviving two conversions stops reconciling; a parcel has the same
+property with a sharper edge, because the courier re-weighs at pickup and the
+difference becomes a bill. `requirePositiveInt` refuses zero, negatives,
+fractions and non-finite values, and **zero is treated as wrong rather than
+missing** — a 0 g parcel would rate at the carrier's minimum and then be
+re-weighed.
+
+**Volumetric weight reduces exactly.** volumetric_kg = (L×W×H in cm)/divisor,
+and the three tenths from mm→cm cancel against the kg→g thousand, so
+volumetric_grams = (L_mm × W_mm × H_mm) / divisor. Rounded **up**: every
+carrier rounds a part-unit in its own favour, and a quote that rounds down
+fails at pickup. The divisor defaults to 3500 but is a parameter, because it is
+a carrier's commercial term rather than a law of physics.
+
+**A weight without dimensions is INCOMPLETE, not SHIPPABLE.** This is the
+subtle one and it has its own test. A Shopify import supplies grams and no
+dimensions, and it is tempting to call that "good enough". It is not: without
+dimensions there is no volumetric figure, and for a light bulky parcel —
+which is most footwear, this catalogue's entire stock — volumetric is the
+number that bills.
+
+**An unrecognised weight unit is dropped, never guessed.** A pound read as a
+kilogram is a 2.2× error that looks entirely plausible in a table.
+
+**Measurements with no stated source stay INCOMPLETE.** Numbers nobody will
+vouch for are precisely the defect F-30 exists to prevent, so `source = UNSET`
+blocks publication even when all four values are present.
+
+**Combining items over-estimates deliberately.** Weight adds; the footprint is
+the largest item's and heights stack. Stacking is a packing problem no
+marketplace can solve from a variant table, and over-estimating costs a few
+pesos while under-estimating costs a failed pickup.
+
+**UNKNOWN serviceability is refused as firmly as NOT_SERVICEABLE.** "We have
+not checked" is not "it is fine" — the same rule the payments adapter applies
+to an unrecognised provider status.
+
+**Never quote ₱0.** A rating failure either answers with an explicitly
+configured fallback, **flagged `is_fallback: true` and labelled "(estimated)"**
+so nothing downstream mistakes it for a live rate, or refuses. A carrier that
+returns no priced service has not quoted — that is not free shipping. An
+**unserviceable** route is refused outright even when a fallback exists,
+because a fallback price would promise a delivery no carrier has agreed to make.
+
+**Booking keys are derived from the order, not a clock or counter**, so a retry
+after a crash produces the same key and collides instead of duplicating.
+
+**Orphan waybill recovery.** A booking call that times out may still have
+created a waybill; retrying blindly gives the seller two waybills for one
+parcel and they pay for both. `BookingFailed.possibly_created` drives a
+`findBooking` lookup **before** any second attempt.
+
+## 9.3 🚨 A real defect the tests caught
+
+The first version of `processEvent` ordered same-stage events by comparing the
+carrier's `occurred_at` against the shipment row's `updated_at`. **Those are two
+different clocks.** A genuine second delivery attempt, reported by the carrier
+with a timestamp from hours earlier, read as *stale* and was discarded — so a
+real re-delivery would silently never appear.
+
+Fixed by giving the shipment a `last_event_at` column holding the carrier's own
+clock, and comparing carrier time to carrier time. A missing prior timestamp now
+means "no basis to call this stale" and applies, while an event with **no**
+timestamp cannot reorder a stage on a guess and is refused.
+
+## 9.4 Evidence
+
+- **92 assertions, 3 suites, all passing** — 48 pure, 31 database, 13 isolation
+- **252 assertions across 17 suites** for the whole uBid unit surface, so the
+  money lane is proven un-regressed rather than assumed to be
+- **19/19 mutation controls killed** across units, shippability, origin,
+  normalisation, rating, booking and the inbox
+- **🚨 One mutation SURVIVED the first round** — removing the "event has no
+  waybill" guard broke no test. An unattributable event would then have been
+  left retryable, so the sweep would pick it up on every pass for ever while it
+  could never succeed. An assertion was added (it must be REFUSED terminally and
+  must not appear in the pending list) and the mutant now dies.
+- **🚨 The mutation run was killed mid-flight by my own timeout and left a
+  mutant in the tree** (`booking.ts`, orphan recovery disabled, with its `.bak`
+  beside it). Caught by checking for stray backups and mutant text before
+  committing, restored, and the suite re-run green to prove the tree was clean.
+  This lane has shipped a committed mutant before; the check is not optional
+- The **carrier-isolation guard is executable**, not prose: it scans every
+  `apps/api/src` file for carrier tokens and fails if one appears outside a
+  carrier's own module. Its positive control caught a vacuous version of itself
+  — the first `ROOT` path was one directory short, so it scanned **0 files and
+  passed**. The control now asserts it found source before asserting it found
+  no offenders.
+- Migration applied to production: 5 tables, **all 0 rows**. Nothing has shipped.
+
+## 9.5 Failure matrix — proven against the mock carrier
+
+| Scenario | Proven behaviour |
+|---|---|
+| Duplicate event (same id) | Inbox refuses the second copy; one row |
+| Duplicate meaning (new id, same status) | `IGNORED / duplicate`; no state change |
+| Out-of-order event | `IGNORED / stale`; never walks backwards |
+| Late event after DELIVERED | `IGNORED / terminal`; parcel stays delivered |
+| Unknown carrier status | `REFUSED`; never becomes IN_TRANSIT or DELIVERED |
+| Unverified event | `REFUSED` before touching shipment state |
+| Event before its booking commits | `FAILED` and retried, not discarded; converges on sweep |
+| Repeated reconciliation | Second and third passes apply 0; state identical |
+| Booking timeout, waybill created | Orphan recovered; one shipment, one waybill |
+| Booking timeout, no waybill | Stays `DRAFT`, never `BOOKED`; reason recorded |
+| Cancel before pickup | Cancelled |
+| Cancel after pickup | Refused with a reason; state untouched |
+| Failed delivery then genuine retry | Applied, ordered by the carrier's clock |
+| RTS | FAILED_DELIVERY → RETURNING → RETURNED |
+| Seller with no origin | Fails closed; no shipment row created |
+| Seller with unverified origin | Fails closed before any carrier call |
+| Unserviceable destination | Refused; no fallback price offered |
+| Carrier rating unavailable | Refuses, or flagged fallback — never ₱0 |
+| Carrier not connected / unregistered | Raises; no stub success |
+| Zero / negative / fractional measurements | Refused in code and in DDL |
+
+## 9.6 Multi-seller isolation — proven
+
+Six assertions, each checking the *other* seller as well as the acting one:
+independent shipments and waybills; one seller's DELIVERY leaves the other
+`BOOKED`; one seller's RTS to RETURNED leaves the other `BOOKED`; one seller's
+cancellation leaves the other `BOOKED`; one seller failing to book does not stop
+the other; and an event for one waybill is never applied to another seller's
+shipment. Plus, at the quoting layer, an unserviceable seller returns its own
+error while the others are quoted normally.
+
+## 9.7 ⛔ Still J&T-specific, still blocked
+
+Live rating, real waybill creation, pickup scheduling, real tracking webhooks
+and COD remittance need the J&T **Philippines** merchant agreement, sandbox
+credentials, the PH API specification and the district/city/province mapping.
+When those arrive, `ubid-carrier-jt` implements the same `UbidCarrier` contract
+the mock already satisfies — the fulfillment design does not change.
+
+**Nothing verified about J&T Indonesia has been copied into a PH assumption.**
+The mock carrier is deliberately not a J&T simulator, because a mock built to
+match unverified assumptions would quietly become the specification.
+
+## 9.8 COD — capability only, as ruled
+
+`CarrierCapabilities.cod` exists so a carrier can *declare* it collects cash.
+**No COD ledger posting, remittance or settlement logic was written.** Courier
+collection introduces a second source of financial truth into a ledger whose
+authority model was frozen around a payment provider, and that is an owner
+ruling (§6.1), not an implementation detail.
