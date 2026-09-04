@@ -132,7 +132,7 @@ from the Shopify partner account.
 | `apps/api/.env.production` | 862 | `34d67143b8d4f85d` |
 | `apps/storefront/.env` | 486 | `0b61a90c2e7eac0c` |
 
-**b. A hosted git remote.** Still none. See §6.
+**b. Nothing else.** The remote is no longer on this list — see §6.
 
 **c. Backup key custody.** The private half of the preservation key exists in
 exactly one place, the off-box workstation's `~/.ubid-backup-gnupg`. **Lose it
