@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
-import { currentMandate, sellerView, setPaused } from "../../../../lib/ubid-bargain/mandate"
+import { assertOwnsOffer, currentMandate, sellerView, setPaused } from "../../../../lib/ubid-bargain/mandate"
 
 /**
  * POST /vendor/bargaining-mandate/pause { paused }
@@ -16,6 +16,8 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const body = (req.body ?? {}) as any
   const offerId = body.offer_id ?? null
+  try { await assertOwnsOffer(knex, sellerId, offerId) }
+  catch (e: any) { return res.status(e?.status ?? 404).json({ message: e?.message ?? "Listing not found" }) }
   await setPaused(knex, sellerId, offerId, body.paused !== false)
   res.json({ mandate: sellerView(await currentMandate(knex, sellerId, offerId)) })
 }

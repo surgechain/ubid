@@ -68,7 +68,7 @@ def buyer(tag):
     return t, em
 
 # ---------------------------------------------------------------- 1. authority
-sql(f"delete from ubid_bargaining_mandate where seller_id='{SA}' and offer_id='{OFA}'")
+sql(f"delete from ubid_bargaining_mandate where offer_id='{OFA}'")
 s, d = call('POST','/vendor/bargaining-mandate',
             {'offer_id':OFA,'floor_amount':FLOOR,'accept_at_or_above':ACCEPT}, tok=tokS, sid=SA)
 P("1 a floor can be stored without granting anything", s==200 and d['mandate']['enabled'] is False,
@@ -76,13 +76,13 @@ P("1 a floor can be stored without granting anything", s==200 and d['mandate']['
 tokA, emA = buyer('a')
 s, d = call('POST','/store/deal-check',{'offer_id':OFA,'amount':ACCEPT+1}, tok=tokA)
 P("1b a threshold alone authorises no automated act", d.get('outcome')=='NO_DEAL', f"outcome={d.get('outcome')}")
-mand_none = sql(f"select authority_mode from ubid_bargaining_mandate where offer_id='{OFA}' and status<>'superseded'")
+mand_none = sql(f"select authority_mode from ubid_bargaining_mandate where offer_id='{OFA}' and seller_id='{SA}' and status<>'superseded'")
 P("1c and the mandate is still ungranted", mand_none=='none', f"authority_mode={mand_none}")
 
 s, d = call('POST','/vendor/bargaining-mandate',{'offer_id':OFA,'enabled':True}, tok=tokS, sid=SA)
 P("2 the seller grants authority explicitly", s==200 and d['mandate']['enabled'] is True and d['mandate']['version']==2,
   f"v{d.get('mandate',{}).get('version')} enabled={d.get('mandate',{}).get('enabled')}")
-granted = sql(f"select granted_at is not null from ubid_bargaining_mandate where offer_id='{OFA}' and status<>'superseded'")
+granted = sql(f"select granted_at is not null from ubid_bargaining_mandate where offer_id='{OFA}' and seller_id='{SA}' and status<>'superseded'")
 P("2b the grant is stamped", granted=='t', f"granted_at set={granted}")
 
 # ---------------------------------------------------------------- 3. four outcomes
@@ -142,7 +142,7 @@ P("5d no buyer-supplied price is trusted, even with an entitlement", s>=400, f"h
 # ---------------------------------------------------------------- 6. mandate versioning
 s, d = call('POST','/store/deal-check',{'offer_id':OFA,'amount':round(E*0.75)}, tok=tokE)
 pinned_id = d.get('price_proposal_id'); pinned_amt = d.get('amount')
-mand_v2 = sql(f"select id from ubid_bargaining_mandate where offer_id='{OFA}' and status<>'superseded'")
+mand_v2 = sql(f"select id from ubid_bargaining_mandate where offer_id='{OFA}' and seller_id='{SA}' and status<>'superseded'")
 s, d = call('POST','/vendor/bargaining-mandate',
             {'offer_id':OFA,'floor_amount':round(E*0.95),'accept_at_or_above':round(E*0.97)}, tok=tokS, sid=SA)
 P("6 editing a mandate supersedes it rather than mutating it",
@@ -193,8 +193,13 @@ sql(f"delete from price_list where id='plist_dcflash{ts}'")
 s, d = call('POST','/vendor/bargaining-mandate',{'offer_id':OFA,'enabled':False},
             tok=call('POST','/auth/member/emailpass',{'email':'peakpace@mercur.dev','password':'supersecret'})[1].get('token'),
             sid='sel_01M1GV4PHTDSMSF4K1RSJM0K79')
-other_untouched = sql(f"select authority_mode from ubid_bargaining_mandate where offer_id='{OFA}' and status<>'superseded'")
-P("9 another seller cannot alter this listing's mandate", other_untouched!='none', f"authority_mode={other_untouched}")
+stray = sql(f"""select count(*) from ubid_bargaining_mandate
+   where offer_id='{OFA}' and seller_id<>'{SA}'""")
+mine = sql(f"""select authority_mode from ubid_bargaining_mandate
+   where offer_id='{OFA}' and seller_id='{SA}' and status<>'superseded'""")
+P("9 another seller cannot configure this listing at all", s>=400 and stray=='0',
+  f"http={s} stray mandates={stray}")
+P("9a and this seller's own mandate is untouched", mine!='none', f"authority_mode={mine}")
 leak = json.dumps(d3) + json.dumps(d2)
 P("9b no buyer response ever contains the floor or threshold",
   str(FLOOR) not in leak and str(ACCEPT) not in leak and 'floor' not in leak.lower(), "no policy in buyer payloads")
@@ -227,6 +232,6 @@ sql("""delete from price_list where id in (
 sql("delete from ubid_bargain_decision")
 sql("delete from ubid_price_proposal_event")
 sql("delete from ubid_price_proposal")
-sql(f"delete from ubid_bargaining_mandate where seller_id='{SA}'")
+sql(f"delete from ubid_bargaining_mandate where offer_id='{OFA}' or seller_id='{SA}'")
 
 print(f"\nRESULT: {sum(R)}/{len(R)} passed")

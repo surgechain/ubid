@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { sellerIdFrom } from "../../../lib/ubid-import/seller"
-import { currentMandate, putMandate, sellerView } from "../../../lib/ubid-bargain/mandate"
+import { assertOwnsOffer, currentMandate, putMandate, sellerView } from "../../../lib/ubid-bargain/mandate"
 import { acceptThresholdFor, counterFor, floorFor } from "../../../lib/ubid-bargain/engine"
 import { priceContextFor } from "../../../lib/ubid-bargain/pricing"
 
@@ -11,6 +11,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const offerId = (req.query.offer_id as string) || null
+  try { await assertOwnsOffer(knex, sellerId, offerId) }
+  catch (e: any) { return res.status(e?.status ?? 404).json({ message: e?.message ?? "Listing not found" }) }
   const mandate = await currentMandate(knex, sellerId, offerId)
 
   /**
@@ -51,10 +53,11 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     patch.authority_mode = enabled ? "accept_and_counter" : "none"
   }
   try {
+    await assertOwnsOffer(knex, sellerId, offer_id ?? null)
     const m = await putMandate(knex, sellerId, offer_id, patch,
       (req as any)?.auth_context?.actor_id ?? null)
     res.json({ mandate: sellerView(m) })
   } catch (e: any) {
-    res.status(400).json({ message: String(e?.message ?? e) })
+    res.status(e?.status ?? 400).json({ message: String(e?.message ?? e) })
   }
 }

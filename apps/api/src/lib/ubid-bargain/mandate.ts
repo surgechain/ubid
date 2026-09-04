@@ -11,6 +11,28 @@ export const BOUNDS = {
 const clamp = (v: number, [lo, hi]: readonly [number, number]) =>
   Math.min(Math.max(Math.round(v), lo), hi)
 
+/**
+ * A seller may only configure listings they own.
+ *
+ * Without this, a seller could create a mandate scoped to someone else's
+ * listing. It would never be consulted — authority is resolved from the offer's
+ * OWN seller — but writing policy against another merchant's listing is not
+ * something the API should accept, and a stray row is a trap for anyone reading
+ * the table later.
+ */
+export const assertOwnsOffer = async (
+  knex: any, sellerId: string, offerId: string | null
+): Promise<void> => {
+  if (!offerId) return
+  const { rows } = await knex.raw(
+    `SELECT seller_id FROM offer WHERE id = :o AND deleted_at IS NULL`, { o: offerId })
+  if (!rows.length || rows[0].seller_id !== sellerId) {
+    const err: any = new Error("Listing not found")
+    err.status = 404
+    throw err
+  }
+}
+
 /** Most specific first: this listing, then the seller's default. */
 export const resolveMandate = async (
   knex: any, sellerId: string, offerId: string
