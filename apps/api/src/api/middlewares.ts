@@ -94,5 +94,13 @@ export default defineMiddlewares({
       methods: ["POST"],
       bodyParser: { preserveRawBody: true },
     },
+    {
+      // Same reason as Shopify above: a provider that signs the raw body cannot
+      // be verified against a re-serialised copy of it. Xendit's token does not
+      // need this, but PayMongo's HMAC does, and the endpoint is shared.
+      matcher: "/ubid/payments/webhook/*",
+      methods: ["POST"],
+      bodyParser: { preserveRawBody: true },
+    },
   ],
 })
