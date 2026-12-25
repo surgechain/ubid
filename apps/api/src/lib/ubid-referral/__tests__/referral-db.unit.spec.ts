@@ -176,6 +176,14 @@ const referralRow = async (id: string) => {
   return res.rows[0]
 }
 
+/**
+ * A timestamp a few minutes after `link()` stamped `linked_at` with now().
+ * Hard-coded calendar dates drift past the wall clock and silently start
+ * tripping the predates-the-link guard instead of the rule under test.
+ */
+const afterLink = (minutes: number) =>
+  new Date(Date.now() + minutes * 60_000).toISOString()
+
 /** Referrer gets a code, friend claims it. Nothing is paid by this. */
 const link = async (referrer = REFERRER, friend = FRIEND) => {
   const code = await ensureInviteCode(knex, referrer)
@@ -511,8 +519,11 @@ describe("🔒 self, mutual and re-referral are all refused", () => {
 describe("⛔ only the FIRST order counts", () => {
   it("refuses a later order even when it is paid and delivered", async () => {
     await link()
-    await seedOrder("ord_first", FRIEND, { created_at: "2026-12-01T00:00:00Z" })
-    await seedOrder("ord_second", FRIEND, { created_at: "2026-12-10T00:00:00Z" })
+    // Both orders are placed AFTER the link: "not the first order" is the rule
+    // under test here, and the predates guard — which is a different rule with
+    // its own test below — must not be the thing that answers.
+    await seedOrder("ord_first", FRIEND, { created_at: afterLink(1) })
+    await seedOrder("ord_second", FRIEND, { created_at: afterLink(2) })
     await seedCapture("ord_second")
     await deliverShipment(await seedShipment("shp_second", "ord_second"))
 
