@@ -364,7 +364,8 @@ medusaIntegrationTestRunner({
 
           // ── carrier booking against the mock ──────────────────────────
           const booked = await bookShipment(knex, {
-            order_id: orderA, seller_id: a.sellerId, carrier_id: "mock_ph",
+            order_id: orderA, seller_id: a.sellerId, fulfillment_id: fulfillment.id,
+            carrier_id: "mock_ph",
             service_code: "STD", origin: PH_ORIGIN(a.sellerId, "Quezon City"),
             origin_serviceability: "SERVICEABLE", destination: PH_DEST,
             parcel: PARCEL, currency_code: "php", quoted_amount_minor: 14500,
@@ -426,7 +427,8 @@ medusaIntegrationTestRunner({
           )).rows[0].order_id
 
           const booked = await bookShipment(knex, {
-            order_id: orderId, seller_id: s.sellerId, carrier_id: "mock_ph",
+            order_id: orderId, seller_id: s.sellerId, fulfillment_id: `ful_${orderId}`,
+            carrier_id: "mock_ph",
             service_code: "STD", origin: PH_ORIGIN(s.sellerId, "Makati"),
             origin_serviceability: "SERVICEABLE", destination: PH_DEST,
             parcel: PARCEL, currency_code: "php", quoted_amount_minor: 14500,
@@ -460,7 +462,8 @@ medusaIntegrationTestRunner({
 
           const before = (await knex.raw(`SELECT count(*)::int c FROM ubid_shipment`)).rows[0].c
           await expect(bookShipment(knex, {
-            order_id: orderId, seller_id: s.sellerId, carrier_id: "mock_ph",
+            order_id: orderId, seller_id: s.sellerId, fulfillment_id: `ful_${orderId}`,
+            carrier_id: "mock_ph",
             service_code: "STD", origin: null, origin_serviceability: "SERVICEABLE",
             destination: PH_DEST, parcel: PARCEL, currency_code: "php",
             quoted_amount_minor: 14500,

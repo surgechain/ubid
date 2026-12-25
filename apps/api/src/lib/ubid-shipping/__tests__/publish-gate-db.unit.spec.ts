@@ -28,8 +28,9 @@ import { MockPhCarrier } from "../carrier/mock-ph"
 import { UnmeasuredParcel, SellerMeasurementConflict, attestationOf } from "../measured-parcel"
 import {
   assertOptionSellable, isCarrierRatedOption, parcelForSellerShipment,
-  quoteForSellerShipment, VariantNotMeasured,
+  quoteForSellerShipment, quoteShipment, VariantNotMeasured,
 } from "../quote"
+import * as shippingLib from "../index"
 import {
   shippabilitySummary, shippabilityWorklist, upsertVariantShipping,
   variantShippingForSeller,
@@ -398,6 +399,68 @@ describe("the gate cannot be bypassed · every door to a carrier is the same doo
       seller_id: "sel_a", items: [{ variant_id: SHARED }],
     })
     expect(() => combineParcels([good, HAND_BUILT])).toThrow(UnmeasuredParcel)
+  })
+
+  it("⛔ an attestation INHERITED through the prototype chain is not an attestation", async () => {
+    // `Object.assign(Object.create(measured), { … })` is a brand-new object with
+    // brand-new numbers wearing somebody else's proof. The claim is about these
+    // four integers, so only an OWN property can make it.
+    await measure("sel_a", SHARED)
+    const good = await parcelForSellerShipment(knex, {
+      seller_id: "sel_a", items: [{ variant_id: SHARED }],
+    })
+    const forged: Parcel = Object.assign(Object.create(good) as Parcel, {
+      weight_grams: 1, length_mm: 1, width_mm: 1, height_mm: 1,
+      chargeable_weight_grams: 1,
+    })
+
+    expect(attestationOf(forged)).toBeNull()
+    registerCarrier(new MockPhCarrier())
+    await expect(getCarrier("mock_ph").rate({
+      origin: ORIGIN, destination: DEST, parcel: forged, currency_code: "php",
+    })).rejects.toThrow(UnmeasuredParcel)
+  })
+
+  it("⛔ the library exports no way to stamp a parcel", async () => {
+    // An exported stamping function makes the private symbol decorative: the
+    // gate would then prove only that somebody called a function.
+    expect(Object.keys(shippingLib)).not.toContain("attestParcel")
+    expect(Object.keys(shippingLib)).toContain("assertMeasuredParcel")
+  })
+
+  it("⛔ quoteShipment does NOT answer an unmeasured parcel with a fallback PRICE", async () => {
+    // A fallback is still a price, and it reaches the buyer labelled "estimated"
+    // — which reads as "we checked", not "nobody ever weighed this".
+    registerCarrier(new MockPhCarrier())
+    await expect(quoteShipment(
+      "mock_ph",
+      { origin: ORIGIN, destination: DEST, parcel: HAND_BUILT, currency_code: "php" },
+      { fallback: {
+        service_code: "STD", service_name: "Standard",
+        amount_minor: 9900, currency_code: "php",
+      } }
+    )).rejects.toThrow(UnmeasuredParcel)
+  })
+
+  it("but a measured parcel still gets its fallback when the carrier cannot rate", async () => {
+    // The positive control. The fallback exists for carrier outages, and the
+    // refusal above must not have taken it away.
+    await measure("sel_a", SHARED)
+    const good = await parcelForSellerShipment(knex, {
+      seller_id: "sel_a", items: [{ variant_id: SHARED }],
+    })
+    registerCarrier(new MockPhCarrier({ fail_rating: true }))
+    const quotes = await quoteShipment(
+      "mock_ph",
+      { origin: ORIGIN, destination: DEST, parcel: good, currency_code: "php" },
+      { fallback: {
+        service_code: "STD", service_name: "Standard",
+        amount_minor: 9900, currency_code: "php",
+      } }
+    )
+    expect(quotes).toHaveLength(1)
+    expect(quotes[0].is_fallback).toBe(true)
+    expect(quotes[0].amount_minor).toBe(9900)
   })
 })
 

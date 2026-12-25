@@ -30,7 +30,10 @@ import {
 } from "../carrier/base"
 import { MockPhCarrier } from "../carrier/mock-ph"
 import { InvalidOrigin, OriginNotServiceable } from "../origin"
-import { createPickupAddress, OriginRejected, pickupAddressById } from "../repo"
+import { ShipmentCancelled } from "../booking"
+import {
+  createPickupAddress, OriginRejected, pickupAddressById, updatePickupAddress,
+} from "../repo"
 import { toParcel } from "../shippability"
 import {
   simulatedVerificationAllowed, verifyPickupAddress, VerificationRefused,
@@ -105,6 +108,12 @@ const fulfillmentData = (_seller_id: string, _order_id: string, over: Record<str
   ...over,
 })
 
+/**
+ * The fulfillment Medusa created before calling the provider. Its id scopes the
+ * idempotency key, because one seller's order can become several parcels.
+ */
+const FULFILLMENT = { id: "ful_medusa" }
+
 /** The order the provider derives everything authoritative from. */
 const orderFor = (seller_id: string, order_id: string) => ({
   id: order_id,
@@ -122,6 +131,21 @@ const orderFor = (seller_id: string, order_id: string) => ({
     metadata: { region: DEST.region, barangay: DEST.barangay },
   },
 })
+
+/**
+ * A carrier that lets something else happen while it is being asked. Real
+ * carriers take hundreds of milliseconds to answer, and a seller editing their
+ * address inside that window is an ordinary Tuesday, not an exotic race.
+ */
+class RacingCarrier extends MockPhCarrier {
+  constructor(private readonly whileAnswering: () => Promise<void>) {
+    super()
+  }
+  async serviceability(origin: { province: string }, destination: { province: string }) {
+    await this.whileAnswering()
+    return super.serviceability(origin, destination)
+  }
+}
 
 const shipmentsFor = async (seller_id: string) =>
   (await client.query(`SELECT * FROM ubid_shipment WHERE seller_id = $1`, [seller_id])).rows
@@ -167,7 +191,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
 
     await expect(
       svc.createFulfillment(
-      fulfillmentData("sel_none", "order_1"), [], orderFor("sel_none", "order_1"), {}
+      fulfillmentData("sel_none", "order_1"), [], orderFor("sel_none", "order_1"), FULFILLMENT
     )
     ).rejects.toThrow(InvalidOrigin)
 
@@ -184,7 +208,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
 
     await expect(
       svc.createFulfillment(
-      fulfillmentData("sel_unverified", "order_2"), [], orderFor("sel_unverified", "order_2"), {}
+      fulfillmentData("sel_unverified", "order_2"), [], orderFor("sel_unverified", "order_2"), FULFILLMENT
     )
     ).rejects.toThrow(OriginNotServiceable)
     expect(await shipmentsFor("sel_unverified")).toHaveLength(0)
@@ -201,7 +225,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
       fulfillmentData("sel_liar", "order_3", {
         origin_serviceability: "SERVICEABLE",
         ubid_origin_serviceability: "SERVICEABLE",
-      }), [], orderFor("sel_liar", "order_3"), {}
+      }), [], orderFor("sel_liar", "order_3"), FULFILLMENT
     )).rejects.toThrow(OriginNotServiceable)
     expect(await shipmentsFor("sel_liar")).toHaveLength(0)
   })
@@ -212,7 +236,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     await verifiedAddressFor("sel_ok")
 
     const res = await svc.createFulfillment(
-      fulfillmentData("sel_ok", "order_4"), [], orderFor("sel_ok", "order_4"), {}
+      fulfillmentData("sel_ok", "order_4"), [], orderFor("sel_ok", "order_4"), FULFILLMENT
     ) as { data: Record<string, unknown>; labels: Array<{ tracking_number: string }> }
 
     expect(res.data.awb).toMatch(/^MOCKPH/)
@@ -233,10 +257,10 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     await verifiedAddressFor("sel_retry")
 
     const first = await svc.createFulfillment(
-      fulfillmentData("sel_retry", "order_5"), [], orderFor("sel_retry", "order_5"), {}
+      fulfillmentData("sel_retry", "order_5"), [], orderFor("sel_retry", "order_5"), FULFILLMENT
     ) as { data: Record<string, unknown> }
     const second = await svc.createFulfillment(
-      fulfillmentData("sel_retry", "order_5"), [], orderFor("sel_retry", "order_5"), {}
+      fulfillmentData("sel_retry", "order_5"), [], orderFor("sel_retry", "order_5"), FULFILLMENT
     ) as { data: Record<string, unknown> }
 
     expect(second.data.awb).toBe(first.data.awb)
@@ -251,10 +275,10 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     await verifiedAddressFor("sel_two")
 
     const a = await svc.createFulfillment(
-      fulfillmentData("sel_two", "order_6a"), [], orderFor("sel_two", "order_6a"), {}
+      fulfillmentData("sel_two", "order_6a"), [], orderFor("sel_two", "order_6a"), FULFILLMENT
     ) as { data: Record<string, unknown> }
     const b = await svc.createFulfillment(
-      fulfillmentData("sel_two", "order_6b"), [], orderFor("sel_two", "order_6b"), {}
+      fulfillmentData("sel_two", "order_6b"), [], orderFor("sel_two", "order_6b"), FULFILLMENT
     ) as { data: Record<string, unknown> }
 
     expect(b.data.awb).not.toBe(a.data.awb)
@@ -269,7 +293,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     await verifiedAddressFor("sel_orphan")
 
     const res = await svc.createFulfillment(
-      fulfillmentData("sel_orphan", "order_7"), [], orderFor("sel_orphan", "order_7"), {}
+      fulfillmentData("sel_orphan", "order_7"), [], orderFor("sel_orphan", "order_7"), FULFILLMENT
     ) as { data: Record<string, unknown> }
 
     expect(res.data.awb).toBe("MOCKPHORPHAN1")
@@ -294,7 +318,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(null, { carrier: "mock_ph" })
     await expect(svc.createFulfillment(
-      fulfillmentData("sel_nodb", "order_9"), [], orderFor("sel_nodb", "order_9"), {}
+      fulfillmentData("sel_nodb", "order_9"), [], orderFor("sel_nodb", "order_9"), FULFILLMENT
     ))
       .rejects.toThrow(FulfillmentContextMissing)
   })
@@ -317,7 +341,7 @@ describe("the destination comes from the order when the caller does not supply o
     const res = await svc.createFulfillment(
       noDest, [],
       { id: "order_14", seller_id: "sel_addr", currency_code: "php", shipping_address: ORDER_ADDRESS },
-      {}
+      FULFILLMENT
     ) as { data: Record<string, unknown> }
 
     expect(res.data.awb).toMatch(/^MOCKPH/)
@@ -345,7 +369,7 @@ describe("the destination comes from the order when the caller does not supply o
       noDest, [], {
         id: "order_15",
         shipping_address: { ...ORDER_ADDRESS, metadata: { region: "Region VII" } },
-      }, {}
+      }, FULFILLMENT
     )).rejects.toThrow(/destination\.barangay/)
     expect(await shipmentsFor("sel_half")).toHaveLength(0)
   })
@@ -366,7 +390,7 @@ describe("⛔ registration is not enablement — the gates hold on the wired pat
   it("an unconfigured provider refuses to create a fulfillment before touching a database", async () => {
     const svc = new UbidCarrierFulfillmentService(container, {})
     await expect(svc.createFulfillment(
-      fulfillmentData("sel_x", "order_10"), [], orderFor("sel_x", "order_10"), {}
+      fulfillmentData("sel_x", "order_10"), [], orderFor("sel_x", "order_10"), FULFILLMENT
     ))
       .rejects.toThrow(CarrierNotConnected)
   })
@@ -375,7 +399,7 @@ describe("⛔ registration is not enablement — the gates hold on the wired pat
     // Production's shape today. The provider is registered; no adapter exists.
     const svc = new UbidCarrierFulfillmentService(container, { carrier: "jt_ph" })
     await expect(svc.createFulfillment(
-      fulfillmentData("sel_y", "order_11"), [], orderFor("sel_y", "order_11"), {}
+      fulfillmentData("sel_y", "order_11"), [], orderFor("sel_y", "order_11"), FULFILLMENT
     ))
       .rejects.toThrow(CarrierNotConnected)
     expect(await shipmentsFor("sel_y")).toHaveLength(0)
@@ -385,7 +409,7 @@ describe("⛔ registration is not enablement — the gates hold on the wired pat
     bootstrapCarriers({ NODE_ENV: "production", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
     await expect(svc.createFulfillment(
-      fulfillmentData("sel_z", "order_12"), [], orderFor("sel_z", "order_12"), {}
+      fulfillmentData("sel_z", "order_12"), [], orderFor("sel_z", "order_12"), FULFILLMENT
     ))
       .rejects.toThrow(CarrierNotConnected)
     expect(await shipmentsFor("sel_z")).toHaveLength(0)
@@ -440,10 +464,42 @@ describe("🔑 serviceability verification — the only way an address becomes S
     )
 
     await expect(svc.createFulfillment(
-      fulfillmentData("sel_v4", "order_13"), [], orderFor("sel_v4", "order_13"), {}
+      fulfillmentData("sel_v4", "order_13"), [], orderFor("sel_v4", "order_13"), FULFILLMENT
     ))
       .rejects.toThrow(OriginNotServiceable)
     expect(await shipmentsFor("sel_v4")).toHaveLength(0)
+  })
+
+  it("⛔ an address EDITED while the carrier is answering is not stamped SERVICEABLE", async () => {
+    // The answer describes the address as it stood when the question was asked.
+    // An edit in that window has already reset the row to UNKNOWN, and writing
+    // SERVICEABLE over it would re-confirm an address no courier has seen —
+    // exactly the self-assertion the whole gate exists to refuse.
+    const addr = await createPickupAddress(knex, "sel_toctou", ADDRESS)
+    registerCarrier(new RacingCarrier(async () => {
+      await updatePickupAddress(knex, "sel_toctou", addr.id, { street_address: "99 Narra St" })
+    }))
+
+    await expect(verifyPickupAddress(knex, {
+      seller_id: "sel_toctou", address_id: addr.id, carrier_id: "mock_ph", destination: DEST,
+      env: { NODE_ENV: "test", UBID_ALLOW_SIMULATED_VERIFICATION: "true" },
+    })).rejects.toThrow(VerificationRefused)
+
+    const stored = await pickupAddressById(knex, "sel_toctou", addr.id)
+    expect(stored?.street_address).toBe("99 Narra St")
+    expect(stored?.serviceability).toBe("UNKNOWN")
+    expect(stored?.verified_at).toBeNull()
+  })
+
+  it("and an unedited address still verifies — the guard is not a blanket refusal", async () => {
+    const addr = await createPickupAddress(knex, "sel_noedit", ADDRESS)
+    registerCarrier(new RacingCarrier(async () => {}))
+    const outcome = await verifyPickupAddress(knex, {
+      seller_id: "sel_noedit", address_id: addr.id, carrier_id: "mock_ph", destination: DEST,
+      env: { NODE_ENV: "test", UBID_ALLOW_SIMULATED_VERIFICATION: "true" },
+    })
+    expect(outcome?.serviceability).toBe("SERVICEABLE")
+    expect(outcome?.verified_at).not.toBeNull()
   })
 
   it("another seller's address is not found, not forbidden", async () => {
@@ -553,5 +609,128 @@ describe("⛔ verification cannot be faked, and refuses in production", () => {
       `UPDATE ubid_seller_pickup_address SET serviceability = 'SERVICEABLE' WHERE id = $1`,
       [addr.id]
     )).rejects.toThrow(/ubid_spa_serviceable_verified_ck/)
+  })
+})
+
+describe("🔑 partial fulfilment — one order, several parcels", () => {
+  it("two fulfilments of ONE order get two waybills, not one shared one", async () => {
+    // Keyed on (order, seller) alone the second fulfillment collides with the
+    // first and is handed its AWB: one waybill for two boxes.
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
+    await verifiedAddressFor("sel_partial")
+
+    const data = fulfillmentData("sel_partial", "order_20")
+    const order = orderFor("sel_partial", "order_20")
+    const first = await svc.createFulfillment(data, [], order, { id: "ful_20a" }) as
+      { data: Record<string, unknown> }
+    const second = await svc.createFulfillment(data, [], order, { id: "ful_20b" }) as
+      { data: Record<string, unknown> }
+
+    expect(second.data.awb).not.toBe(first.data.awb)
+    expect(second.data.ubid_shipment_id).not.toBe(first.data.ubid_shipment_id)
+    expect(await shipmentsFor("sel_partial")).toHaveLength(2)
+  })
+
+  it("a retry of the SAME fulfillment still returns the one waybill", async () => {
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
+    await verifiedAddressFor("sel_partial2")
+
+    const data = fulfillmentData("sel_partial2", "order_21")
+    const order = orderFor("sel_partial2", "order_21")
+    const first = await svc.createFulfillment(data, [], order, { id: "ful_21" }) as
+      { data: Record<string, unknown> }
+    const retry = await svc.createFulfillment(data, [], order, { id: "ful_21" }) as
+      { data: Record<string, unknown> }
+
+    expect(retry.data.awb).toBe(first.data.awb)
+    expect(await shipmentsFor("sel_partial2")).toHaveLength(1)
+  })
+
+  it("refuses when Medusa's fulfillment carries no id, and writes nothing", async () => {
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
+    await verifiedAddressFor("sel_noful")
+
+    await expect(svc.createFulfillment(
+      fulfillmentData("sel_noful", "order_22"), [], orderFor("sel_noful", "order_22"), {}
+    )).rejects.toThrow(/fulfillment id/)
+    expect(await shipmentsFor("sel_noful")).toHaveLength(0)
+  })
+})
+
+describe("🔑 cancellation — the carrier and uBid's own row move together", () => {
+  const bookOne = async (seller_id: string, order_id: string, ful = "ful_cancel") => {
+    const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
+    await verifiedAddressFor(seller_id)
+    const res = await svc.createFulfillment(
+      fulfillmentData(seller_id, order_id), [], orderFor(seller_id, order_id), { id: ful }
+    ) as { data: Record<string, unknown> }
+    return { svc, res }
+  }
+
+  it("cancelFulfillment moves the shipment to CANCELLED, not just the waybill", async () => {
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const { svc, res } = await bookOne("sel_cancel", "order_16")
+    expect((await shipmentsFor("sel_cancel"))[0].state).toBe("BOOKED")
+
+    await svc.cancelFulfillment(res.data)
+
+    const rows = await shipmentsFor("sel_cancel")
+    expect(rows).toHaveLength(1)
+    expect(rows[0].state).toBe("CANCELLED")
+    expect(rows[0].cancelled_at).not.toBeNull()
+  })
+
+  it("⛔ and a retry is never handed the cancelled waybill", async () => {
+    // Medusa runs cancelFulfillment as workflow COMPENSATION, so this is the
+    // FAILURE path. A row left BOOKED keeps the idempotency key pointing at a
+    // waybill the courier has already killed, and the next attempt ships
+    // against it.
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const { svc, res } = await bookOne("sel_recancel", "order_17", "ful_17")
+    await svc.cancelFulfillment(res.data)
+
+    await expect(svc.createFulfillment(
+      fulfillmentData("sel_recancel", "order_17"), [],
+      orderFor("sel_recancel", "order_17"), { id: "ful_17" }
+    )).rejects.toThrow(ShipmentCancelled)
+
+    const rows = await shipmentsFor("sel_recancel")
+    expect(rows).toHaveLength(1)
+    expect(rows[0].state).toBe("CANCELLED")
+  })
+
+  it("a cancel the carrier REFUSES leaves the row BOOKED", async () => {
+    // uBid never records a cancellation the courier did not make: the parcel is
+    // on a van, and a CANCELLED row would tell the seller it is not.
+    const carrier = new MockPhCarrier()
+    registerCarrier(carrier)
+    const { svc, res } = await bookOne("sel_pickedup", "order_18", "ful_18")
+    carrier.markPickedUp(res.data.awb as string)
+
+    await expect(svc.cancelFulfillment(res.data)).rejects.toThrow(/already picked up/)
+    expect((await shipmentsFor("sel_pickedup"))[0].state).toBe("BOOKED")
+  })
+
+  it("finds the row from the waybill alone when no shipment id was carried", async () => {
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const { svc, res } = await bookOne("sel_awbonly", "order_19", "ful_19")
+
+    await svc.cancelFulfillment({ awb: res.data.awb })
+
+    expect((await shipmentsFor("sel_awbonly"))[0].state).toBe("CANCELLED")
+  })
+
+  it("an unconnected carrier refuses to cancel before a row is touched", async () => {
+    const svc = new UbidCarrierFulfillmentService(container, {})
+    await expect(svc.cancelFulfillment({ awb: "AWB1" })).rejects.toThrow(CarrierNotConnected)
+  })
+
+  it("nothing booked is nothing to cancel, and needs no database", async () => {
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const svc = new UbidCarrierFulfillmentService(null, { carrier: "mock_ph" })
+    await expect(svc.cancelFulfillment({})).resolves.toEqual({})
   })
 })

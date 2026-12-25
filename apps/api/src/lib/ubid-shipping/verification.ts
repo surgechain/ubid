@@ -157,6 +157,21 @@ export const verifyPickupAddress = async (
     }
   }
 
+  // 🔑 The version of the row the question is about. A carrier's answer
+  // describes THIS version and no other, so the write below refuses if anything
+  // changed in the meantime.
+  //
+  // Read as text on purpose: `timestamptz` keeps microseconds and a JavaScript
+  // Date keeps milliseconds, so a value round-tripped through the driver no
+  // longer equals the one in the column — the guard would refuse every
+  // verification rather than only the raced ones.
+  const { rows: version } = await knex.raw<{ seen: string }>(
+    `SELECT updated_at::text AS seen FROM ubid_seller_pickup_address WHERE id = :id`,
+    { id: row.id }
+  )
+  const seen_updated_at = version[0]?.seen
+  if (!seen_updated_at) return null
+
   const answer = await carrier.serviceability(asOrigin(row), input.destination)
 
   // Only an affirmative answer stamps verified_at, and the two move together:
@@ -175,14 +190,26 @@ export const verifyPickupAddress = async (
             carrier_codes = carrier_codes || :codes::jsonb,
             updated_at = now()
       WHERE id = :id AND seller_id = :s AND deleted_at IS NULL
+        AND updated_at::text = :seen
       RETURNING *`,
     {
       id: row.id, s: input.seller_id, state: serviceability, reason,
       codes: JSON.stringify({ [carrier.id]: { checked: serviceability } }),
+      seen: seen_updated_at,
     }
   )
   const updated = rows[0]
-  if (!updated) return null
+  // ⛔ Zero rows means the address was edited while the carrier was being
+  // asked. `updatePickupAddress` has already set it back to UNKNOWN, and
+  // stamping SERVICEABLE now would record a confirmation for an address no
+  // courier has seen. The refusal is the correct outcome: ask again.
+  if (!updated) {
+    throw new VerificationRefused(
+      carrier.id,
+      `the pickup address changed while ${carrier.id} was being asked about it; ` +
+      "the answer describes an address that is no longer stored"
+    )
+  }
 
   return {
     pickup_address_id: updated.id,

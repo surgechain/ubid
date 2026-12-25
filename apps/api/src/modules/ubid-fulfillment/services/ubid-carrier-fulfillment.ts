@@ -21,7 +21,9 @@ import {
   AbstractFulfillmentProviderService, ContainerRegistrationKeys,
 } from "@medusajs/framework/utils"
 
-import { bookShipment } from "../../../lib/ubid-shipping/booking"
+import {
+  bookShipment, cancelShipment, shipmentIdByAwb,
+} from "../../../lib/ubid-shipping/booking"
 import {
   CarrierNotConnected, getCarrier, listCarriers, NotServiceable,
 } from "../../../lib/ubid-shipping/carrier/base"
@@ -272,17 +274,17 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
    * Book the parcel.
    *
    * Everything load-bearing lives in lib/ubid-shipping/booking.ts — the
-   * idempotency key derived from (order, seller), the F-31 origin gate ahead of
-   * any write, and orphan-waybill recovery on a timed-out booking. This method
-   * does not re-implement any of it; it resolves the context and delegates, so
-   * a retry through Medusa collides on the same key instead of buying a second
-   * waybill.
+   * idempotency key derived from (order, seller, fulfillment), the F-31 origin
+   * gate ahead of any write, and orphan-waybill recovery on a timed-out
+   * booking. This method does not re-implement any of it; it resolves the
+   * context and delegates, so a retry through Medusa collides on the same key
+   * instead of buying a second waybill.
    */
   async createFulfillment(
     data: Record<string, unknown>,
     _items: unknown[],
     order: unknown,
-    _fulfillment: Record<string, unknown>
+    fulfillment: Record<string, unknown>
   ) {
     // Fail closed first: an unconnected carrier refuses before a connection is
     // resolved, a row is read, or an origin is looked at.
@@ -304,6 +306,11 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     // returns the attacker's waybill, and redirect the parcel.
     const seller_id = ord.seller_id
     const order_id = ord.id
+    // 🔑 Medusa fulfils partially: one seller's order can become several
+    // parcels, each its own fulfillment. The fulfillment therefore scopes the
+    // idempotency key, and it is read from the fulfillment Medusa created
+    // before calling here — never from `data`, which cannot distinguish them.
+    const fulfillment_id = (fulfillment as { id?: string } | null | undefined)?.id
     const service_code = ctx.service_code
     const currency_code = ord.currency_code ?? ctx.currency_code
 
@@ -315,6 +322,7 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     const missing: string[] = []
     if (!seller_id) missing.push("a seller")
     if (!order_id) missing.push("an order")
+    if (!fulfillment_id) missing.push("a fulfillment id")
     if (!service_code) missing.push("a service code")
     if (!derived.destination) {
       missing.push(derived.missing.length > 0 ? derived.missing.join(", ") : "a destination")
@@ -333,6 +341,7 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     const { shipment_id, booking, recovered } = await bookShipment(knex, {
       order_id: order_id!,
       seller_id: seller_id!,
+      fulfillment_id: fulfillment_id!,
       carrier_id: carrier.id,
       service_code: service_code!,
       origin: origin.origin,
@@ -365,11 +374,45 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     }
   }
 
+  /**
+   * Cancel the parcel — at the carrier AND in uBid's own row.
+   *
+   * 🔑 Cancelling only at the carrier is the defect this guards. Medusa runs
+   * this as workflow compensation, so it is the FAILURE path: the waybill dies
+   * at the courier while `ubid_shipment` still reads BOOKED and still holds the
+   * idempotency key. The next attempt then collides on that key and is handed
+   * the cancelled waybill as though it were live — a parcel shipped against an
+   * AWB no courier will collect. So the row is moved with it, through
+   * `cancelShipment`, which is also the one place that knows a cancel after
+   * pickup must be refused rather than recorded.
+   */
   async cancelFulfillment(data: Record<string, unknown>) {
+    // Fail closed first, before a connection is resolved or a row is touched.
     const carrier = this.carrier()
-    const awb = (data as { awb?: string }).awb
-    if (!awb) return data
-    const res = await carrier.cancel(awb)
+    const d = data as { awb?: string; ubid_shipment_id?: string }
+    // Nothing was ever booked through this provider: no waybill to cancel and
+    // no row to move. A database is not needed to say so.
+    if (!d.awb && !d.ubid_shipment_id) return data
+
+    // An id written by `createFulfillment`; or, for a waybill booked before
+    // that data was carried, the row the AWB itself belongs to. Either way the
+    // cancellation reaches the row, and `cancelShipment` calls the carrier.
+    const knex = this.connection()
+    const shipment_id = d.ubid_shipment_id
+      ?? (d.awb ? await shipmentIdByAwb(knex, carrier.id, d.awb) : null)
+
+    if (shipment_id) {
+      const res = await cancelShipment(knex, shipment_id)
+      if (!res.cancelled) {
+        throw new Error(`ubid-carrier: ${res.reason ?? "carrier refused the cancellation"}`)
+      }
+      return data
+    }
+
+    // No row anywhere. The waybill is still real, so it is still cancelled —
+    // there is simply no state of ours left to move with it.
+    if (!d.awb) return data
+    const res = await carrier.cancel(d.awb)
     if (!res.cancelled) {
       throw new Error(`ubid-carrier: ${res.reason ?? "carrier refused the cancellation"}`)
     }

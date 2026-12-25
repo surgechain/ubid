@@ -12,11 +12,15 @@ import path from "path"
 
 import * as inbox from "../inbox"
 import { processEvent, processPending } from "../process"
-import { bookShipment, bookingKeyFor, cancelShipment } from "../booking"
+import { bookShipment, bookingKeyFor, cancelShipment, ShipmentCancelled } from "../booking"
 import { toParcel } from "../shippability"
-import { clearCarriers, registerCarrier, BookingFailed } from "../carrier/base"
+import {
+  clearCarriers, registerCarrier, BookingFailed,
+  type BookRequest, type CarrierCapabilities, type UbidCarrier,
+} from "../carrier/base"
 import { MockPhCarrier, MOCK_STATUS_MAP } from "../carrier/mock-ph"
 import { InvalidOrigin, OriginNotServiceable } from "../origin"
+import type { Booking, Quote } from "../types"
 
 const MIGRATIONS = path.join(__dirname, "../../../../../../ops/migrations")
 const DB = `ubid_shipping_test_${Date.now()}`
@@ -63,11 +67,47 @@ const PARCEL = toParcel({
 const MAPS = { mock_ph: MOCK_STATUS_MAP }
 
 const bookInput = (order_id: string, seller_id: string, over: Record<string, unknown> = {}) => ({
-  order_id, seller_id, carrier_id: "mock_ph", service_code: "STD",
+  // One fulfillment per order unless a test says otherwise: the key is scoped
+  // to the fulfillment, so a second parcel of the same order has to name it.
+  order_id, seller_id, fulfillment_id: `ful_${order_id}`,
+  carrier_id: "mock_ph", service_code: "STD",
   origin: { ...ORIGIN, seller_id }, origin_serviceability: "SERVICEABLE" as const,
   destination: DEST, parcel: PARCEL, currency_code: "php",
   quoted_amount_minor: 14500, ...over,
 })
+
+/**
+ * A carrier that is NOT key-idempotent: every `book()` issues a fresh waybill
+ * and bills for it. Real carriers differ on this, and the ones that do not
+ * deduplicate are exactly the ones a blind retry charges twice — so the
+ * recovery paths have to be proven against one that forgets.
+ */
+class ForgetfulCarrier implements UbidCarrier {
+  readonly id = "forgetful_ph"
+  readonly capabilities: CarrierCapabilities = {
+    rating: true, booking: true, label: true, pickup_scheduling: false,
+    tracking_webhook: false, tracking_polling: false, cancellation: true,
+    returns: false, cod: false, simulated: true,
+  }
+  books = 0
+  private issued = new Map<string, Booking>()
+
+  isConnected() { return true }
+  async serviceability() { return { ok: true } }
+  async rate(): Promise<Quote[]> { return [] }
+  async book(req: BookRequest): Promise<Booking> {
+    this.books += 1
+    const booking: Booking = {
+      carrier: this.id, awb: `FORGET${this.books}`, label_ref: null,
+      charged_weight_grams: req.parcel.chargeable_weight_grams,
+    }
+    this.issued.set(req.booking_key, booking)
+    return booking
+  }
+  async findBooking(booking_key: string) { return this.issued.get(booking_key) ?? null }
+  async cancel() { return { cancelled: true } }
+  async label() { return null }
+}
 
 const stateOf = async (id: string) =>
   (await knex.raw(`SELECT * FROM ubid_shipment WHERE id = :id`, { id })).rows[0]
@@ -229,9 +269,139 @@ describe("booking", () => {
     expect((await stateOf(a.shipment_id)).state).toBe("BOOKED")
   })
 
-  it("derives the booking key from the order, so a retry after a crash collides", () => {
-    expect(bookingKeyFor("order_1", "sel_a")).toBe(bookingKeyFor("order_1", "sel_a"))
-    expect(bookingKeyFor("order_1", "sel_a")).not.toBe(bookingKeyFor("order_1", "sel_b"))
+  it("derives the booking key from order, seller AND fulfillment", () => {
+    // A retry of the same fulfillment collides, which is the point. A DIFFERENT
+    // fulfillment of the same order is a different parcel and must not.
+    expect(bookingKeyFor("order_1", "sel_a", "ful_1"))
+      .toBe(bookingKeyFor("order_1", "sel_a", "ful_1"))
+    expect(bookingKeyFor("order_1", "sel_a", "ful_1"))
+      .not.toBe(bookingKeyFor("order_1", "sel_b", "ful_1"))
+    expect(bookingKeyFor("order_1", "sel_a", "ful_1"))
+      .not.toBe(bookingKeyFor("order_1", "sel_a", "ful_2"))
+  })
+
+  it("🔑 two fulfilments of ONE order get TWO waybills — Medusa fulfils partially", async () => {
+    // The defect: keyed on (order, seller) the second parcel collides with the
+    // first and is handed its AWB. One waybill, two boxes, and the second box
+    // travels against a waybill that describes the first.
+    registerCarrier(new MockPhCarrier())
+    const first = await bookShipment(knex, bookInput("order_split", "sel_a", { fulfillment_id: "ful_1" }))
+    const second = await bookShipment(knex, bookInput("order_split", "sel_a", { fulfillment_id: "ful_2" }))
+
+    expect(second.booking.awb).not.toBe(first.booking.awb)
+    expect(second.shipment_id).not.toBe(first.shipment_id)
+    const { rows } = await knex.raw(
+      `SELECT count(*)::int c FROM ubid_shipment WHERE order_id='order_split'`)
+    expect(rows[0].c).toBe(2)
+  })
+
+  it("but a RETRY of the same fulfillment still collides on one waybill", async () => {
+    registerCarrier(new MockPhCarrier())
+    const a = await bookShipment(knex, bookInput("order_same", "sel_a", { fulfillment_id: "ful_1" }))
+    const b = await bookShipment(knex, bookInput("order_same", "sel_a", { fulfillment_id: "ful_1" }))
+    expect(b.booking.awb).toBe(a.booking.awb)
+    const { rows } = await knex.raw(
+      `SELECT count(*)::int c FROM ubid_shipment WHERE order_id='order_same'`)
+    expect(rows[0].c).toBe(1)
+  })
+
+  it("refuses a booking with no fulfillment, rather than using the colliding key", async () => {
+    registerCarrier(new MockPhCarrier())
+    await expect(bookShipment(knex, bookInput("order_nf", "sel_a", { fulfillment_id: "" })))
+      .rejects.toThrow(/fulfillment id/)
+    const { rows } = await knex.raw(
+      `SELECT count(*)::int c FROM ubid_shipment WHERE order_id='order_nf'`)
+    expect(rows[0].c).toBe(0)
+  })
+
+  it("🔑 loses the INSERT race and still writes its waybill to the winner's row", async () => {
+    // The row appears between our read and our insert. `ON CONFLICT DO NOTHING`
+    // then inserts nothing, so without reading the winner's row back the id we
+    // hold names no row: every later write hits 0 rows and the carrier's answer
+    // — a real, billable waybill — is persisted nowhere at all.
+    registerCarrier(new MockPhCarrier())
+    const key = bookingKeyFor("order_race", "sel_a", "ful_order_race")
+    let injected = false
+    const racing = {
+      raw: async (sql: string, binds: Record<string, unknown> = {}) => {
+        const res = await knex.raw(sql, binds)
+        if (!injected && sql.includes("WHERE booking_key = :k") && res.rows.length === 0) {
+          injected = true
+          await knex.raw(
+            `INSERT INTO ubid_shipment
+               (id, order_id, seller_id, carrier, service_code, state, currency_code, booking_key)
+             VALUES ('ubshp_winner','order_race','sel_a','mock_ph','STD','BOOKING','php', :k)`,
+            { k: key }
+          )
+        }
+        return res
+      },
+    }
+
+    const r = await bookShipment(racing, bookInput("order_race", "sel_a"))
+    expect(injected).toBe(true)
+    expect(r.shipment_id).toBe("ubshp_winner")
+
+    const { rows } = await knex.raw(
+      `SELECT id, awb, state FROM ubid_shipment WHERE order_id='order_race'`)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].awb).toBe(r.booking.awb)
+    expect(rows[0].state).toBe("BOOKED")
+  })
+
+  it("🔑 a row stuck in BOOKING asks the carrier before booking a second waybill", async () => {
+    // The crash case: the process died between `carrier.book` and the UPDATE.
+    // The waybill exists and is billable; booking again buys a second one.
+    const carrier = new ForgetfulCarrier()
+    registerCarrier(carrier)
+    const first = await bookShipment(knex, bookInput("order_crash", "sel_a", { carrier_id: "forgetful_ph" }))
+    expect(carrier.books).toBe(1)
+    await knex.raw(
+      `UPDATE ubid_shipment SET state='BOOKING', awb=NULL, booked_at=NULL WHERE id=:id`,
+      { id: first.shipment_id }
+    )
+
+    const retry = await bookShipment(knex, bookInput("order_crash", "sel_a", { carrier_id: "forgetful_ph" }))
+
+    expect(carrier.books).toBe(1)
+    expect(retry.booking.awb).toBe("FORGET1")
+    expect(retry.recovered).toBe(true)
+    expect((await stateOf(retry.shipment_id)).state).toBe("BOOKED")
+  })
+
+  it("and books normally when the carrier holds nothing for a stuck row", async () => {
+    // The positive control: recovery must not turn a genuinely unbooked row
+    // into a permanent refusal.
+    const carrier = new ForgetfulCarrier()
+    registerCarrier(carrier)
+    const key = bookingKeyFor("order_stuck", "sel_a", "ful_order_stuck")
+    await knex.raw(
+      `INSERT INTO ubid_shipment
+         (id, order_id, seller_id, carrier, service_code, state, currency_code, booking_key)
+       VALUES ('ubshp_stuck','order_stuck','sel_a','forgetful_ph','STD','BOOKING','php', :k)`,
+      { k: key }
+    )
+
+    const r = await bookShipment(knex, bookInput("order_stuck", "sel_a", { carrier_id: "forgetful_ph" }))
+    expect(r.shipment_id).toBe("ubshp_stuck")
+    expect(r.recovered).toBe(false)
+    expect(r.booking.awb).toBe("FORGET1")
+    expect((await stateOf("ubshp_stuck")).state).toBe("BOOKED")
+  })
+
+  it("🔑 a CANCELLED key is never re-booked, and never hands back the dead waybill", async () => {
+    registerCarrier(new MockPhCarrier())
+    const r = await bookShipment(knex, bookInput("order_cx", "sel_a"))
+    expect((await cancelShipment(knex, r.shipment_id)).cancelled).toBe(true)
+
+    await expect(bookShipment(knex, bookInput("order_cx", "sel_a")))
+      .rejects.toThrow(ShipmentCancelled)
+
+    const { rows } = await knex.raw(
+      `SELECT state, awb FROM ubid_shipment WHERE order_id='order_cx'`)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].state).toBe("CANCELLED")
+    expect(rows[0].awb).toBe(r.booking.awb)
   })
 
   it("FAILS CLOSED on a seller with no origin", async () => {

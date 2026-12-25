@@ -1,6 +1,12 @@
 export * from "./types"
 export * from "./units"
-export * from "./measured-parcel"
+// ⛔ Named, not `export *`: `attestParcel` is deliberately absent. Exporting
+// the stamp alongside the check would let any importer certify a parcel it
+// assembled by hand, and the gate would prove nothing.
+export {
+  assertMeasuredParcel, attestationOf, SellerMeasurementConflict, UnmeasuredParcel,
+  type ParcelAttestation,
+} from "./measured-parcel"
 export * from "./shippability"
 export * from "./origin"
 export * from "./quote"

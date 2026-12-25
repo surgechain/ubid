@@ -67,6 +67,13 @@ export class SellerMeasurementConflict extends Error {
  * Stamp a parcel as measured. Non-enumerable so it never reaches a carrier
  * payload or a database column, and non-configurable so it cannot be rewritten
  * to claim a different seller.
+ *
+ * ⛔ Not part of this library's public surface: `index.ts` re-exports the
+ * attestation's readers and its errors but never this. A stamping function on
+ * the barrel would let any importer certify a hand-built literal, which makes
+ * the private symbol decorative — the gate would then prove only that somebody
+ * called a function, not that measurements were read. `shippability.ts` is the
+ * one module that may stamp, because it is the module that applies the gate.
  */
 export function attestParcel(parcel: Parcel, attestation: ParcelAttestation): Parcel {
   Object.defineProperty(parcel, MEASURED, {
@@ -81,8 +88,19 @@ export function attestParcel(parcel: Parcel, attestation: ParcelAttestation): Pa
   return parcel
 }
 
+/**
+ * Read a parcel's attestation — from the parcel ITSELF, never from its
+ * prototype.
+ *
+ * 🔑 `parcel[MEASURED]` walks the prototype chain, and that is a forgery:
+ * `Object.assign(Object.create(measured), { chargeable_weight_grams: 1 })` is a
+ * brand-new object with brand-new numbers that inherits somebody else's proof.
+ * The attestation is a claim about THIS object's four integers, so only an own
+ * property counts as one.
+ */
 export function attestationOf(parcel: Parcel | null | undefined): ParcelAttestation | null {
   if (!parcel || typeof parcel !== "object") return null
+  if (!Object.prototype.hasOwnProperty.call(parcel, MEASURED)) return null
   return (parcel as Attested)[MEASURED] ?? null
 }
 

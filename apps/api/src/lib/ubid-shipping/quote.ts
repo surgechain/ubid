@@ -10,6 +10,7 @@
  */
 
 import { getCarrier, NotServiceable, RateUnavailable, type RateRequest } from "./carrier/base"
+import { SellerMeasurementConflict, UnmeasuredParcel } from "./measured-parcel"
 import { validateOrigin } from "./origin"
 import { variantShippingForSeller } from "./repo"
 import { canPublishForCarrier, combineParcels, toParcel } from "./shippability"
@@ -76,6 +77,13 @@ export const quoteShipment = async (
       // Unserviceable is a fact about the route, not an outage. A fallback
       // price would promise a delivery no carrier has agreed to make.
       throw new NoQuoteAvailable(e.message, true)
+    }
+    if (e instanceof UnmeasuredParcel || e instanceof SellerMeasurementConflict) {
+      // ⛔ The F-30 gate's refusal is not an outage a fallback can paper over.
+      // A fallback is a price for a box whose weight nobody measured — the exact
+      // outcome the gate exists to prevent — and it reaches the buyer flagged as
+      // an estimate, which reads as "we checked" rather than "we never could".
+      throw e
     }
     if (opts.fallback) return [asFallbackQuote(carrier_id, opts.fallback)]
     throw new NoQuoteAvailable(e instanceof Error ? e.message : String(e))
