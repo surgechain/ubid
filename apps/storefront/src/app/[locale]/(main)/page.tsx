@@ -1,3 +1,5 @@
+import { Suspense } from "react"
+
 import { Metadata } from "next"
 import { headers } from "next/headers"
 import Script from "next/script"
@@ -6,6 +8,7 @@ import { CategoryGrid } from "@/components/ubid/CategoryGrid/CategoryGrid"
 import { CategoryRail } from "@/components/ubid/CategoryRail/CategoryRail"
 import { DeliveryPreview } from "@/components/ubid/DeliveryPreview/DeliveryPreview"
 import { FlashDealsPreview } from "@/components/ubid/FlashDealsPreview/FlashDealsPreview"
+import { DealsEndingSoonShelf } from "@/components/ubid-scarcity/DealsEndingSoonShelf/DealsEndingSoonShelf"
 import { HeroCarousel, type HeroSlide } from "@/components/ubid/HeroCarousel/HeroCarousel"
 import { NewOnUbid } from "@/components/ubid/NewOnUbid/NewOnUbid"
 import { PromoMosaic } from "@/components/ubid/PromoMosaic/PromoMosaic"
@@ -150,6 +153,16 @@ export default async function Home({
 
       {/* 4 */}
       <FlashDealsPreview />
+
+      {/*
+        Real deals ending soon, from each deal's own ends_at. Renders NOTHING
+        when the flag is off, when no deal is in the window, or when the API is
+        unreachable — so an empty home page section is the honest state of a
+        catalogue with no live deals, not a broken one.
+      */}
+      <Suspense fallback={null}>
+        <DealsEndingSoonShelf currencyCode="php" locale={locale} />
+      </Suspense>
 
       {/* 5 */}
       {deals.length ? (

@@ -45,6 +45,7 @@ export const UserDropdown = ({
               </h3>
             </div>
             <NavigationItem href="/user/orders">Orders</NavigationItem>
+            <NavigationItem href="/rewards">Rewards</NavigationItem>
             {/* <NavigationItem href="/user/messages" className="relative">
               Messages
               {Boolean(unreads?.length) && (

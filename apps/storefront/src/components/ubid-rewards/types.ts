@@ -1,0 +1,175 @@
+/**
+ * The shapes the rewards surfaces render.
+ *
+ * Every type here is a TRANSCRIPTION of something the server already returns —
+ * not a shape invented for the convenience of a component. Each one names the
+ * module it was copied from so a reader can check it, because the whole point of
+ * these surfaces is that the buyer sees what the server decided and nothing else.
+ *
+ *   wallet    ← apps/api/src/api/store/ubid/wallet/route.ts
+ *   missions  ← apps/api/src/api/store/ubid/missions/route.ts
+ *   wheel     ← apps/api/src/lib/ubid-engagement/wheel.ts   (NO HTTP ROUTE YET)
+ *   check-in  ← apps/api/src/lib/ubid-engagement/checkin.ts (NO HTTP ROUTE YET)
+ *
+ * ⚠️ The wheel and check-in engines exist and are complete, but nothing exposes
+ * them over HTTP: there is no `store/ubid/wheel` and no `store/ubid/checkin`.
+ * The two types below are therefore the LIBRARY's own return types, which a
+ * route must serialise verbatim when one is written. Until then the fetchers
+ * resolve to `unavailable` and those pages say so plainly rather than drawing a
+ * wheel that cannot turn.
+ */
+
+/** Minor units — centavos. Never divide these anywhere but `formatMinor`. */
+export type Minor = number
+
+/* ------------------------------------------------------------------ wallet */
+
+export type CouponStatus = "ACTIVE" | "EXPIRING" | "USED" | "EXPIRED" | "REVOKED"
+export type DiscountKind = "PERCENT" | "FIXED"
+
+export interface WalletCoupon {
+  grant_id: string
+  code: string
+  discount_type: DiscountKind
+  percent_bps: number | null
+  fixed_minor: Minor | null
+  currency_code: string | null
+  min_spend_minor: Minor
+  status: CouponStatus
+  /** The campaign's real `ends_at`. Null means it does not expire. */
+  expires_at: string | null
+  /** Measured against `server_now` by the server, in its own query. */
+  seconds_remaining: number | null
+  source_type: string
+  granted_at: string
+  redeemed_at: string | null
+}
+
+export interface WalletResponse {
+  /** uBid's clock. Every countdown on this page is anchored to it. */
+  server_now: string
+  active: WalletCoupon[]
+  expiring: WalletCoupon[]
+  used: WalletCoupon[]
+  expired: WalletCoupon[]
+  counts: { active: number; expiring: number; used: number; expired: number }
+}
+
+/* ---------------------------------------------------------------- missions */
+
+export interface Mission {
+  key: string
+  title: string
+  period: "DAY" | "ONCE"
+  period_key: string
+  target_count: number
+  progress_count: number
+  complete: boolean
+  claimed: boolean
+  /** The server's decision, not a hint. The button follows it. */
+  claimable: boolean
+  reward_minor: Minor
+  currency_code: string
+}
+
+export interface DailyCap {
+  day_key: string
+  currency_code: string
+  cap_minor: Minor
+  claimed_minor: Minor
+  remaining_minor: Minor
+  configured_minor: Minor
+}
+
+export interface MissionsResponse {
+  enabled: boolean
+  server_now: string
+  missions: Mission[]
+  daily_cap: DailyCap | null
+}
+
+export interface MissionClaimOk {
+  mission_key: string
+  period_key: string
+  granted: boolean
+  already_claimed: boolean
+  reward_minor: Minor
+  currency_code: string
+}
+
+/* ------------------------------------------------------------------- wheel */
+
+/** `PublishedOdds` in lib/ubid-engagement/wheel.ts. */
+export interface PublishedOdds {
+  label: string
+  /** Already a percentage, e.g. 12.5. Rendered, never recomputed. */
+  chance_percent: number
+  prize_type: "CREDIT" | "COUPON" | "NOTHING"
+}
+
+export interface WheelState {
+  enabled: boolean
+  server_now: string
+  wheel_key: string
+  /** The table the resolver itself rolls against. Shown before any spin. */
+  odds: PublishedOdds[]
+  /** False once this account has used its spin for the current period. */
+  can_spin: boolean
+  /** The spin already taken this period, if there is one. */
+  spin: SpinOutcome | null
+}
+
+/** `SpinResult` in lib/ubid-engagement/wheel.ts, flattened for display. */
+export interface SpinOutcome {
+  spin_id: string
+  prize: {
+    label: string
+    prize_type: "CREDIT" | "COUPON" | "NOTHING"
+    credit_minor: Minor | null
+    currency_code: string | null
+    promotion_code: string | null
+  }
+  /** True when the spin had already happened; the prize is the original one. */
+  replayed: boolean
+  credited_minor: Minor | null
+}
+
+/* ---------------------------------------------------------------- check-in */
+
+/** `streakFor` + `CheckinResult` in lib/ubid-engagement/checkin.ts. */
+export interface CheckinState {
+  enabled: boolean
+  server_now: string
+  /** The PH calendar date the server considers "today". */
+  day_key: string
+  streak_day: number
+  checked_in_today: boolean
+  /** What checking in today would pay, decided by the server. */
+  today_reward_minor: Minor
+  currency_code: string
+  /** Day 1..7 rewards, for the ladder. `STREAK_REWARDS_MINOR` minus day 0. */
+  ladder_minor: Minor[]
+}
+
+export interface CheckinResult {
+  streak_day: number
+  reward_minor: Minor
+  day_key: string
+  already_checked_in: boolean
+  currency_code: string
+}
+
+/* ----------------------------------------------------------------- results */
+
+/**
+ * What a fetcher resolves to.
+ *
+ * `unavailable` covers every reason a surface cannot be stood behind: the flag
+ * is off, the route does not exist, the backend is unreachable, the answer did
+ * not parse. They are one state on purpose — all four mean "show nothing and
+ * say so", and distinguishing them for the buyer would be noise.
+ */
+export type Surface<T> =
+  | { state: "ok"; data: T }
+  | { state: "signed_out" }
+  | { state: "unavailable"; reason: string }
