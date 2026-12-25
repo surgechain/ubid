@@ -18,6 +18,15 @@ import type { SqlRunner } from "../../../../lib/ubid-engagement/types"
  *
  * 🔑 The library deliberately does not check the feature flag — flags gate
  * SURFACES, not mechanics, so the gate belongs here on the way in.
+ *
+ * 🔑 `can_spin` IS DECIDED HERE, NOT IN THE BROWSER. It is false for a visitor
+ * who is not signed in and false once this account has spent its spin. The
+ * storefront renders it; it never derives it from the presence of a cookie,
+ * because that would be the server's ruling guessed at a second time.
+ *
+ * 🔑 `signed_in` is reported separately so the storefront can tell "sign in to
+ * spin" apart from "you have already spun". Collapsing those into one empty
+ * state tells a first-time visitor the wheel is finished when it has not begun.
  */
 
 export const WHEEL_FLAG = "welcome_wheel"
@@ -26,17 +35,30 @@ export const WELCOME_WHEEL_KEY = "welcome"
 const customerOf = (req: AuthenticatedMedusaRequest): string | null =>
   req.auth_context?.actor_id ?? null
 
+/** The shape the storefront's `WheelState` is written against. */
+const closed = (signed_in: boolean) => ({
+  enabled: false,
+  server_now: new Date().toISOString(),
+  wheel_key: WELCOME_WHEEL_KEY,
+  odds: [],
+  can_spin: false,
+  spin: null,
+  signed_in,
+})
+
 export const GET = async (
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse
 ) => {
   const knex = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
-  const flag = await flagFor(knex, WHEEL_FLAG)
+  const customer_id = customerOf(req)
+  const signed_in = !!customer_id
 
+  const flag = await flagFor(knex, WHEEL_FLAG)
   if (!flag.enabled) {
     // A disabled surface answers successfully and empty, the same shape a
     // quiet one would — never an error the storefront has to special-case.
-    return res.json({ enabled: false, odds: [], already_spun: false, prize: null })
+    return res.json(closed(signed_in))
   }
 
   let odds: Awaited<ReturnType<typeof oddsFor>> = []
@@ -47,14 +69,21 @@ export const GET = async (
     assertOddsPublishable(prizes)
     odds = await oddsFor(knex, WELCOME_WHEEL_KEY)
   } catch {
-    return res.json({ enabled: false, odds: [], already_spun: false, prize: null })
+    return res.json(closed(signed_in))
   }
 
-  const customer_id = customerOf(req)
   if (!customer_id) {
     // Anonymous visitors may READ the odds — that is the point of publishing
     // them — but a spin is per account.
-    return res.json({ enabled: true, odds, already_spun: false, prize: null })
+    return res.json({
+      enabled: true,
+      server_now: new Date().toISOString(),
+      wheel_key: WELCOME_WHEEL_KEY,
+      odds,
+      can_spin: false,
+      spin: null,
+      signed_in: false,
+    })
   }
 
   const { rows } = await knex.raw(
@@ -68,14 +97,26 @@ export const GET = async (
 
   res.json({
     enabled: true,
+    server_now: new Date().toISOString(),
+    wheel_key: WELCOME_WHEEL_KEY,
     odds,
-    already_spun: !!spun,
-    prize: spun
+    can_spin: !spun,
+    signed_in: true,
+    spin: spun
       ? {
-          label: String(spun.label),
-          prize_type: String(spun.prize_type),
-          credit_minor: spun.credit_minor === null ? null : Number(spun.credit_minor),
-          currency_code: spun.currency_code === null ? null : String(spun.currency_code),
+          spin_id: String(spun.id),
+          replayed: true,
+          credited_minor:
+            spun.credit_minor === null ? null : Number(spun.credit_minor),
+          prize: {
+            label: String(spun.label),
+            prize_type: String(spun.prize_type),
+            credit_minor:
+              spun.credit_minor === null ? null : Number(spun.credit_minor),
+            currency_code:
+              spun.currency_code === null ? null : String(spun.currency_code),
+            promotion_code: null,
+          },
         }
       : null,
   })

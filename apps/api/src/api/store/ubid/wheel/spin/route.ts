@@ -20,7 +20,7 @@ import { WHEEL_FLAG, WELCOME_WHEEL_KEY } from "../route"
  * ⛔ NO PURCHASE IS REQUIRED. Nothing here reads an order, a cart or a
  * payment, and the spin table has no column to record one.
  *
- * 🔑 A replay returns the ORIGINAL prize with `already_spun: true` rather than
+ * 🔑 A replay returns the ORIGINAL prize with `replayed: true` rather than
  * a fresh one. One spin per account per period is a unique index, so a
  * concurrent second request loses the race and reads back the first result.
  */
@@ -50,13 +50,19 @@ export const POST = async (
       wheel_key: WELCOME_WHEEL_KEY,
       period_key: WELCOME_WHEEL_KEY,
     })
+    // The shape the storefront's `SpinOutcome` is written against. `replayed`
+    // is reported rather than hidden: a buyer who refreshes must be told this
+    // is the same prize, not shown a fresh reveal implying a second spin.
     res.json({
-      already_spun: result.replayed,
+      spin_id: result.spin_id,
+      replayed: result.replayed,
+      credited_minor: result.credited_minor,
       prize: {
         label: result.prize.label,
         prize_type: result.prize.prize_type,
-        credit_minor: result.credited_minor,
+        credit_minor: result.prize.credit_minor,
         currency_code: result.prize.currency_code,
+        promotion_code: null,
       },
     })
   } catch (e) {

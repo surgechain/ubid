@@ -9,6 +9,7 @@ import { CategoryRail } from "@/components/ubid/CategoryRail/CategoryRail"
 import { DeliveryPreview } from "@/components/ubid/DeliveryPreview/DeliveryPreview"
 import { FlashDealsPreview } from "@/components/ubid/FlashDealsPreview/FlashDealsPreview"
 import { DealsEndingSoonShelf } from "@/components/ubid-scarcity/DealsEndingSoonShelf/DealsEndingSoonShelf"
+import { WheelTeaser } from "@/components/ubid-rewards/WheelTeaser/WheelTeaser"
 import { HeroCarousel, type HeroSlide } from "@/components/ubid/HeroCarousel/HeroCarousel"
 import { NewOnUbid } from "@/components/ubid/NewOnUbid/NewOnUbid"
 import { PromoMosaic } from "@/components/ubid/PromoMosaic/PromoMosaic"
@@ -150,6 +151,15 @@ export default async function Home({
 
       {/* 3 */}
       <CategoryRail />
+
+      {/*
+        The welcome wheel's only entry point for a visitor who is not signed in.
+        Renders nothing when the flag is off or the odds do not publish, so an
+        absent band is a wheel that is not running rather than a broken one.
+      */}
+      <Suspense fallback={null}>
+        <WheelTeaser />
+      </Suspense>
 
       {/* 4 */}
       <FlashDealsPreview />

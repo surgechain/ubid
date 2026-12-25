@@ -85,9 +85,11 @@ export default async function RewardsPage() {
       blurb: "One spin per account, with the odds published up front.",
       status:
         wheel.state === "ok" && wheel.data.enabled
-          ? wheel.data.can_spin && wheel.data.spin === null
-            ? "A spin is available"
-            : "Already spun"
+          ? !wheel.data.signed_in
+            ? "Sign in to spin"
+            : wheel.data.can_spin && wheel.data.spin === null
+              ? "A spin is available"
+              : "Already spun"
           : null,
     },
     {

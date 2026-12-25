@@ -4,6 +4,7 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 
 import { Button } from "@/components/atoms"
+import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 import { spinWheelAction } from "../actions"
 import { formatMinor } from "../money"
@@ -61,6 +62,11 @@ export const SpinWheel = ({ state }: { state: WheelState }) => {
   }
 
   const canSpin = state.can_spin && outcome === null
+  // Three distinct states, never collapsed: a visitor who must sign in, an
+  // account that has already spun, and an account holding a spin. Telling a
+  // first-time visitor "no spin available" reads as "this is over" when in fact
+  // it has not started for them yet.
+  const mustSignIn = !state.signed_in && outcome === null
 
   return (
     <div data-testid="spin-wheel">
@@ -69,13 +75,29 @@ export const SpinWheel = ({ state }: { state: WheelState }) => {
       ) : (
         <div className="rounded-sm border bg-component p-6" data-testid="spin-wheel-ready">
           <h2 className="heading-sm mb-2 text-primary">
-            {canSpin ? "You have one spin" : "No spin available"}
+            {mustSignIn
+              ? "Sign in to spin"
+              : canSpin
+                ? "You have one spin"
+                : "No spin available"}
           </h2>
           <p className="label-md mb-5 max-w-[62ch] text-secondary">
-            {canSpin
-              ? "uBid picks the result on its servers and records it before you see it. The odds below are the ones it uses."
-              : "This account has no spin available for now. Nothing is lost — there is simply nothing to spin at the moment."}
+            {mustSignIn
+              ? "The spin is one per account and free — no purchase, and buying something does not change your chances. The odds below are the real ones either way; they do not change when you sign in."
+              : canSpin
+                ? "uBid picks the result on its servers and records it before you see it. The odds below are the ones it uses."
+                : "This account has already used its spin. The result it drew is on your account and nothing further is owed."}
           </p>
+
+          {mustSignIn ? (
+            <LocalizedClientLink
+              href="/login"
+              className="inline-flex h-12 items-center rounded-sm bg-action px-6 text-sm font-semibold uppercase text-action-on-primary transition-colors hover:bg-action-hover"
+              data-testid="spin-wheel-signin"
+            >
+              Sign in to spin
+            </LocalizedClientLink>
+          ) : null}
 
           {canSpin ? (
             <Button

@@ -17,6 +17,10 @@ export const SHOP_NAV: NavItem[] = [
   { label: "Categories", href: "/categories" },
   { label: "Flash deals", href: "/flash-deals", soon: true },
   { label: "Best deals", href: "/best-deals" },
+  // Reachable from every page, signed in or not. The destination reports the
+  // wheel's real state, so this link telling the truth does not depend on the
+  // flag being read here.
+  { label: "Free spin", href: "/rewards/spin" },
   { label: "Stores", href: "/stores" },
   { label: "Trending", href: "/trending" },
   { label: "Videos", href: "/videos" },

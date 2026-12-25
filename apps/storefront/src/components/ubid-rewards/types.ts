@@ -115,6 +115,12 @@ export interface WheelState {
   odds: PublishedOdds[]
   /** False once this account has used its spin for the current period. */
   can_spin: boolean
+  /**
+   * Whether the reader is signed in. Reported by the route separately from
+   * `can_spin` so the surface can say "sign in to spin" instead of telling a
+   * first-time visitor there is nothing to spin.
+   */
+  signed_in: boolean
   /** The spin already taken this period, if there is one. */
   spin: SpinOutcome | null
 }

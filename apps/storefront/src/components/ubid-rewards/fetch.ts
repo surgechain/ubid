@@ -79,22 +79,19 @@ export const fetchMissions = () =>
 /**
  * GET /store/ubid/wheel — published odds and whether a spin is available.
  *
- * ⚠️ THIS ROUTE DOES NOT EXIST YET. `apps/api/src/lib/ubid-engagement/wheel.ts`
- * is complete — `oddsFor` publishes the table the resolver rolls against and
- * `spin` decides the outcome — but no file under `apps/api/src/api/store/ubid/`
- * exposes either. Until one does this resolves to `unavailable` on a 404 and the
- * page says the wheel is not available, which is true.
- *
- * The route it expects, when written, is `oddsFor` plus the current period's
- * spin, serialised as `WheelState`. No shape is assumed beyond the library's own.
+ * 🔑 DEPLOYED. `apps/api/src/api/store/ubid/wheel/route.ts` serves this. It
+ * answers 200 to an anonymous reader with the odds and `signed_in: false`,
+ * because published odds are the point — so `signed_out` never occurs here and
+ * a first-time visitor must be told to sign in from `signed_in`, not inferred
+ * from a 401 that will not come.
  */
 export const fetchWheel = () => getSurface<WheelState>("/store/ubid/wheel")
 
 /**
  * GET /store/ubid/checkin — the streak, today's reward, today's claim.
  *
- * ⚠️ THIS ROUTE DOES NOT EXIST YET either. `lib/ubid-engagement/checkin.ts` has
- * `streakFor` (the streak and whether today is claimed) and `STREAK_REWARDS_MINOR`
- * (the ladder), which together are exactly `CheckinState`. Nothing serves them.
+ * 🔑 DEPLOYED at `apps/api/src/api/store/ubid/checkin/route.ts`. Unlike the
+ * wheel it is per account throughout, so a signed-out reader does get a 401 and
+ * the `signed_out` branch is the right one there.
  */
 export const fetchCheckin = () => getSurface<CheckinState>("/store/ubid/checkin")

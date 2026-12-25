@@ -24,11 +24,11 @@ export const metadata: Metadata = {
  *   unavailable  the flag is off, the route is not deployed, or uBid could not
  *                be reached — all of which mean "show nothing and say so"
  *
- * ⛔ THE UNAVAILABLE BRANCH IS THE DEFAULT TODAY. There is no
- * `GET /store/ubid/wheel` and no `POST /store/ubid/wheel/spin` in the API: the
- * engine in `lib/ubid-engagement/wheel.ts` is finished but nothing serves it. A
- * 404 lands here, the page says the wheel is not available, and nothing breaks.
- * It starts working the moment a route exists — no change needed in this file.
+ * 🔑 BOTH ROUTES ARE DEPLOYED. `signed_out` is therefore unreachable for the
+ * wheel — the GET publishes odds to anonymous readers on purpose — so the
+ * sign-in prompt lives inside `SpinWheel`, driven by the route's `signed_in`,
+ * and the odds stay on screen beside it. Hiding the table behind a login would
+ * defeat the one thing this wheel exists to do.
  */
 export default async function SpinPage() {
   const wheel = await fetchWheel()
