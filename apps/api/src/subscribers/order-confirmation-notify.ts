@@ -12,10 +12,16 @@ import type { SqlRunner } from "../lib/ubid-notifications/types"
  * 🔑 Keyed to `order.placed`, which is the event this build actually emits.
  * Medusa ships a confirmation subscriber keyed to `order.created`
  * (`@medusajs/medusa/dist/subscribers/configurable-notifications.js` L8-19);
- * `order.created` is emitted nowhere in this monorepo, and the payload Mercur
- * does emit is an array, which that subscriber's `pickValueFromObject(
- * "order.email", …)` cannot address either. Configuring an email provider
- * without this file sends exactly zero confirmations.
+ * `order.created` is emitted nowhere in this monorepo, so it cannot fire here
+ * at all. Configuring an email provider without this file sends exactly zero
+ * confirmations.
+ *
+ * 🔑 CORRECTED 2026-12-25: this comment used to add that the payload "is an
+ * array". At the subscriber it is not. `emitEventStep` fans an array out into
+ * one message per element (`core-flows` 2.18.0 `emit-event.js` L53-63), so a
+ * two-seller cart delivers `order.placed` TWICE with a single `{ id }` each.
+ * The handler is unaffected because `orderIdsFromEvent` accepts both shapes,
+ * but the claim was false and is the kind of prose F-40 exists to catch.
  *
  * ⛔ Do not add `order-group.placed` here. Nothing emits it — the order-group
  * event is `order_group.created` (`packages/core/src/workflows/events.ts` L16),

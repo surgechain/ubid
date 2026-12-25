@@ -102,6 +102,7 @@ import {
 
 import orderConfirmationNotify from "../../../apps/api/src/subscribers/order-confirmation-notify"
 import { orderConfirmationIdempotencyKey } from "../../../apps/api/src/lib/ubid-notifications/order-confirmation"
+import { orderIdsFromEvent } from "../../../apps/api/src/lib/ubid-notifications/payload"
 
 jest.setTimeout(600000)
 
@@ -1046,13 +1047,28 @@ medusaIntegrationTestRunner({
         // ═════════════════════════════════════════════════════════
         // 8 · the order confirmation ROW
         // ═════════════════════════════════════════════════════════
-        // ── the bus carried an order.placed with BOTH order ids, as an array
+        // ── the bus carried an order.placed naming BOTH order ids, one delivery per order
         {
-            // The split checkout emits ONE event carrying an array. Medusa's own
-            // confirmation subscriber keys `order.created` and reads a single
-            // object, so it cannot fire here on either count.
+            // 🚨 CORRECTED AGAINST THE REAL BUS, 2026-12-25. This block used to
+            // demand that ONE delivery carry an ARRAY of both orders. It cannot:
+            // the workflow does hand `emitEventStep` an array
+            // (`complete-cart-with-split-orders.ts` L563-566), but the STEP FANS
+            // IT OUT before it reaches the bus —
+            //   `const dataArray = Array.isArray(data_) ? data_ : [data_]`
+            //   `const message = dataArray.map((dt) => ({ name, data: dt, … }))`
+            //   `await eventBus.emit(message)`
+            // (`@medusajs/core-flows/dist/common/steps/emit-event.js`, 2.18.0).
+            // So a two-seller cart emits `order.placed` TWICE, each carrying a
+            // single `{ id }` — which is exactly what the run observes, and what
+            // the server log's two "Processing order.placed" lines say.
+            //
+            // The guarantee asserted is unchanged and in fact TIGHTER than the
+            // array version: the deliveries together must name the WHOLE split
+            // and nothing else. Medusa's own confirmation subscriber still
+            // cannot fire here — it keys `order.created`, emitted nowhere in
+            // this monorepo.
             const deadline = Date.now() + 20000
-            while (!placedPayloads.length && Date.now() < deadline) {
+            while (placedPayloads.length < orderIds.length && Date.now() < deadline) {
               await new Promise((r) => setTimeout(r, 250))
             }
             // Reported as text, so a wrong shape names itself instead of
@@ -1061,27 +1077,22 @@ medusaIntegrationTestRunner({
               `${placedPayloads.length} ${JSON.stringify(placedPayloads)}`
             ).not.toMatch(/^0 /)
 
-            // 🔑 At least one delivery carries the WHOLE split as an array.
-            // That is the shape `orderIdsFromEvent` exists for, and the shape
-            // Medusa's own confirmation subscriber cannot read.
-            const asArray = placedPayloads.filter((p) => Array.isArray(p)) as Array<
-              Array<{ id: string }>
-            >
+            // Read through the ONE parser production reads it with, so a payload
+            // shape this build stops emitting breaks here rather than silently
+            // confirming nothing.
+            const deliveredIds = placedPayloads.flatMap((p) => orderIdsFromEvent(p))
             expect(
-              `arrays=${asArray.length} all=${JSON.stringify(placedPayloads)}`
-            ).toMatch(/^arrays=[1-9]/)
-            expect(asArray[0].map((o) => o.id).sort()).toEqual(
+              `delivered=${JSON.stringify(deliveredIds)} raw=${JSON.stringify(placedPayloads)}`
+            ).not.toMatch(/^delivered=\[\]/)
+
+            // 🔑 THE DELIVERIES COVER THE WHOLE SPLIT AND NAME NOTHING ELSE. A
+            // missing id is a buyer who never hears about their order; a stray
+            // id would mean the event is not a reliable trigger for anything
+            // buyer-facing.
+            expect(Array.from(new Set(deliveredIds)).sort()).toEqual(
               [...orderIds].sort()
             )
-
-            // Whatever else fired, nothing named an order this cart did not
-            // produce — a stray id here would mean the event is not a reliable
-            // trigger for anything buyer-facing.
-            const everyId = placedPayloads
-              .flatMap((p) => (Array.isArray(p) ? p : [p]))
-              .map((e) => (e as { id?: unknown })?.id)
-              .filter((id): id is string => typeof id === "string")
-            for (const id of everyId) {
+            for (const id of deliveredIds) {
               expect(orderIds).toContain(id)
             }
         }
@@ -1089,28 +1100,30 @@ medusaIntegrationTestRunner({
         // ── writes one confirmation row per order, and fails CLOSED with no provider
         {
             // ⛔ Invoked directly: the harness app root does not scan
-            // `apps/api/src/subscribers`. The payload is the one the bus was
-            // observed to carry above, so the parser, the repo SQL and the
-            // notification module are all the production ones. The fallback
-            // exists only so that a flaky bus cannot take the ROW assertion —
-            // the point of this block — down with it; the test above is what
-            // holds the bus to the array shape.
+            // `apps/api/src/subscribers`. The payloads REPLAYED here are the
+            // ones the bus was observed to carry above — one delivery per order,
+            // because `emitEventStep` fans the array out — so the parser, the
+            // repo SQL and the notification module are all the production ones.
+            // The fallback exists only so that a flaky bus cannot take the ROW
+            // assertion — the point of this block — down with it; the test above
+            // is what holds the bus to its shape.
             //
             // `createNotifications` writes the rows in a committed transaction
             // BEFORE attempting delivery, then raises NOT_FOUND because no
             // provider is registered on the `email` channel. The throw is the
             // fail-closed behaviour, not a failure of the test.
-            const payload =
-              (placedPayloads.find((p) => Array.isArray(p)) as
-                | Array<{ id: string }>
-                | undefined) ?? orderIds.map((id) => ({ id }))
+            const deliveries: unknown[] = placedPayloads.length
+              ? [...placedPayloads]
+              : orderIds.map((id) => ({ id }))
 
-            await expect(
-              orderConfirmationNotify({
-                event: { name: "order.placed", data: payload } as any,
-                container: appContainer,
-              } as any)
-            ).rejects.toBeTruthy()
+            for (const data of deliveries) {
+              await expect(
+                orderConfirmationNotify({
+                  event: { name: "order.placed", data } as any,
+                  container: appContainer,
+                } as any)
+              ).rejects.toBeTruthy()
+            }
 
             const { rows } = await knex.raw(
               `SELECT resource_id, "to", channel, template, status, provider_id,
@@ -1172,18 +1185,19 @@ medusaIntegrationTestRunner({
 
         // ── a redelivered order.placed writes no second row
         {
-            await expect(
-              orderConfirmationNotify({
-                event: {
-                  name: "order.placed",
-                  data:
-                    (placedPayloads.find((p) => Array.isArray(p)) as
-                      | Array<{ id: string }>
-                      | undefined) ?? orderIds.map((id) => ({ id })),
-                } as any,
-                container: appContainer,
-              } as any)
-            ).rejects.toBeTruthy()
+            // The SAME deliveries again, exactly as a Redis bus redelivery would
+            // hand them over.
+            const replayed: unknown[] = placedPayloads.length
+              ? [...placedPayloads]
+              : orderIds.map((id) => ({ id }))
+            for (const data of replayed) {
+              await expect(
+                orderConfirmationNotify({
+                  event: { name: "order.placed", data } as any,
+                  container: appContainer,
+                } as any)
+              ).rejects.toBeTruthy()
+            }
 
             const { rows } = await knex.raw(
               `SELECT count(*)::int AS n FROM notification

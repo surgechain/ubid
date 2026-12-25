@@ -2,13 +2,25 @@
  * The one place that knows what an `order.placed` payload actually looks like
  * in this build.
  *
- * 🔑 Mercur's split checkout emits ONE `order.placed` carrying an ARRAY of the
- * orders the cart was split into
- * (`packages/core/src/workflows/cart/workflows/complete-cart-with-split-orders.ts`
- * L564-566: `createdOrders.map((order) => ({ id: order.id }))`, emitted at
- * L574-579). Medusa's own order-confirmation subscriber keys `order.created`
- * and resolves `order.email` from a single object, so it cannot fire here on
- * either count. Anything reading the payload reads it through this function.
+ * 🔑 CORRECTED 2026-12-25. This comment previously said the split checkout
+ * emits ONE `order.placed` carrying an ARRAY, and that is wrong at the
+ * subscriber. The workflow does hand `emitEventStep` an array
+ * (`complete-cart-with-split-orders.ts` L564-566,
+ * `createdOrders.map((order) => ({ id: order.id }))`), but the step FANS IT
+ * OUT before it reaches the bus: `@medusajs/core-flows` 2.18.0
+ * `common/steps/emit-event.js` L53-63 does
+ * `dataArray.map(dt => ({ name, data: dt }))` and emits that list, so a
+ * two-seller cart produces TWO `order.placed` messages each carrying a single
+ * `{ id }`. Proven by a journey test that replays the observed deliveries and
+ * by two "Processing order.placed which has 1 subscribers" log lines.
+ *
+ * This function still accepts both shapes deliberately — the array form is
+ * what the workflow passes, and nothing guarantees the step keeps fanning out.
+ *
+ * The part that was and remains true: Medusa's own order-confirmation
+ * subscriber keys `order.created`, which is emitted NOWHERE in this monorepo,
+ * so it cannot fire here regardless of payload shape. Anything reading the
+ * payload reads it through this function.
  */
 
 const idOf = (entry: unknown): string | undefined => {
