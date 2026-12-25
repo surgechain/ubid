@@ -2009,6 +2009,51 @@ read as plenty is worse.
 - **What already exists** `/ph/live` is an honest `ComingSoon`; SSE exists for
   messaging but is one-way, so chat needs a separate WebSocket service; `/ph/videos`
   renders product **images** and there is no video playback anywhere in this build.
+
+---
+
+# 10.2 Import tool — design, 2026-12-25
+
+- **Status** `DESIGNED` · **Engine** Supply
+- **Design** [`IMPORT_TOOL_ENGINEERING_PHASE.md`](./IMPORT_TOOL_ENGINEERING_PHASE.md).
+  **No code.** Official seller APIs with read-only seller OAuth; never scraping;
+  CSV/Excel first. Phases I0–I4.
+- **🔑 The registry block exists but is NOT installed.**
+  `packages/registry/src/product-import-export/` holds 22 files including
+  `POST /vendor/products/import` and `GET /vendor/products/export`, and all 15
+  paths declared in `registry.json` exist. But `@mercurjs/registry` is
+  `private: true`, `apps/api` does not depend on it and `medusa-config.ts` does
+  not load it — it is a scaffold to copy in, not a running feature. The route
+  returns 401 on the live API, but so does `/vendor/zzz-nonsense`, so that
+  response proves nothing either way.
+- **🔑 Our own import pipeline has never run** — `ubid_import_job`, `_item`,
+  `_event` and `_source` are **0 rows each** — and **0 of 250 live variants
+  carry a GTIN**, so the matcher's decisive tier matches nothing. Four more
+  sources do not fix either.
+- **⚖️ Legal review blocks I2 onward**: whether a competing marketplace may
+  ingest and display these listings is UNKNOWN for all four channels.
+- **Buy option** a unified connector (API2Cart) is a genuine I3 candidate.
+  **Price UNKNOWN** — the vendor publishes none and third-party figures
+  disagree ($300–$1,000/mo); data terms and retention UNKNOWN.
+
+---
+
+# 10.3 Innovation backlog — 2026-12-25
+
+- **Status** `RECORDED` · ranking for owner selection, **not a selection**
+- **List** [`INNOVATION_BACKLOG.md`](./INNOVATION_BACKLOG.md), seven items ranked
+  by fit, effort, dependency and reuse ratio.
+- **🔑 The ranking is dominated by the five commercial walls**, so the top of the
+  list is deliberately not the highest-value work — it is the highest-value work
+  that can be finished. **Preloved with condition grades ranks first**: high PH
+  fit, no credential, no legal unknown, and it improves the catalogue instead of
+  building on a weak one. **GCash/Maya is the highest value and entirely
+  blocked** — both are Xendit channels, so it is one credential from starting.
+  **The AI assistant ranks last** because 0 of 250 variants carry a GTIN and
+  1,112 of 1,214 peso prices are fabricated.
+- **⚖️ UNKNOWN — Philippine prize-promotion permit rules.** Flagged for legal
+  review, and it applies to **the welcome wheel already live to buyers**, not
+  only to the proposed mini game.
 ---
 
 # 11. Owner decisions outstanding — the numbers, nothing else
