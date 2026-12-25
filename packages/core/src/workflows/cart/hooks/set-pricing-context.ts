@@ -40,20 +40,23 @@ const collectFromInputItems = (
   return ids
 }
 
+type HookContainer = Parameters<
+  Parameters<typeof addToCartWorkflow.hooks.setPricingContext>[0]
+>[1]["container"]
+
 const collectFromCartItems = async (
   cartId: string,
-  container: Parameters<
-    Parameters<typeof addToCartWorkflow.hooks.setPricingContext>[0]
-  >[1]["container"],
-): Promise<string[]> => {
+  container: HookContainer,
+): Promise<{ offerIds: string[]; currencyCode?: string }> => {
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
   const { data: rows } = await query.graph({
     entity: "cart",
-    fields: ["id", "items.offer.id", "items.metadata"],
+    fields: ["id", "currency_code", "items.offer.id", "items.metadata"],
     filters: { id: cartId },
   })
   const cart = rows[0] as
     | {
+        currency_code?: string
         items?: Array<{
           offer?: { id?: string } | null
           metadata?: Record<string, unknown> | null
@@ -69,7 +72,53 @@ const collectFromCartItems = async (
     const fromMeta = readOfferIdFromItem(item)
     if (fromMeta) ids.push(fromMeta)
   }
-  return ids
+  return { offerIds: ids, currencyCode: cart?.currency_code }
+}
+
+/**
+ * Offer prices live in the variant's SHARED price set, scoped by an `offer_id`
+ * price rule (c38dc6b6), so coverage is per seller and there is no
+ * variant-level fallback. An offer with no price row in the cart's currency
+ * makes the resolver return no entry at all rather than a null amount, and
+ * core-flows' prepare-variants-and-items step dereferences that missing entry
+ * before reaching its own "do not have a price" guard — a TypeError, surfaced
+ * as a 500. Refuse here instead, while the fault is still attributable to a
+ * named offer. Refusing is the only correct outcome: no substitute price may be
+ * invented for a seller who never set one.
+ */
+const assertPricedInCartCurrency = async (
+  container: HookContainer,
+  currencyCode: string | undefined,
+  offerIds: string[],
+): Promise<void> => {
+  if (!currencyCode || !offerIds.length) {
+    return
+  }
+  const knex = container.resolve<{
+    raw: (
+      sql: string,
+      bindings: Record<string, unknown>,
+    ) => Promise<{ rows?: Array<{ offer_id: string }> }>
+  }>(ContainerRegistrationKeys.PG_CONNECTION)
+  const { rows } = await knex.raw(
+    `SELECT DISTINCT r.value AS offer_id
+       FROM price p
+       JOIN price_rule r ON r.price_id = p.id
+      WHERE r.attribute = 'offer_id'
+        AND r.value = ANY(:offers)
+        AND lower(p.currency_code) = :currency
+        AND p.deleted_at IS NULL
+        AND r.deleted_at IS NULL`,
+    { offers: offerIds, currency: currencyCode.toLowerCase() },
+  )
+  const priced = new Set((rows ?? []).map((row) => row.offer_id))
+  const unpriced = offerIds.filter((id) => !priced.has(id))
+  if (unpriced.length) {
+    throw new MedusaError(
+      MedusaError.Types.INVALID_DATA,
+      `Offers ${unpriced.join(", ")} do not have a price in ${currencyCode.toUpperCase()}`,
+    )
+  }
 }
 
 
@@ -137,6 +186,11 @@ addToCartWorkflow.hooks.setPricingContext(async ({ cart, items }, { container })
     )
   }
   const offerIds = Array.from(ids)
+  await assertPricedInCartCurrency(
+    container,
+    (cart as { currency_code?: string } | undefined)?.currency_code,
+    offerIds,
+  )
   const entitlements = await entitlementsFor(container, cart?.id, offerIds)
   return new StepResponse(
     entitlements.length
@@ -159,7 +213,11 @@ updateLineItemInCartWorkflow.hooks.setPricingContext(
     if (updatedOffer) ids.add(updatedOffer)
 
     if (!ids.size && cart?.id) {
-      for (const id of await collectFromCartItems(cart.id, container)) {
+      const { offerIds: fromCart } = await collectFromCartItems(
+        cart.id,
+        container,
+      )
+      for (const id of fromCart) {
         ids.add(id)
       }
     }
@@ -167,6 +225,11 @@ updateLineItemInCartWorkflow.hooks.setPricingContext(
       return new StepResponse({})
     }
     const offerIds = Array.from(ids)
+    await assertPricedInCartCurrency(
+      container,
+      (cart as { currency_code?: string } | undefined)?.currency_code,
+      offerIds,
+    )
     const entitlements = await entitlementsFor(container, cart?.id, offerIds)
     return new StepResponse(
       entitlements.length
@@ -180,8 +243,11 @@ refreshCartItemsWorkflow.hooks.setPricingContext(
   async ({ cart_id, items }, { container }) => {
     const ids = new Set<string>()
     for (const id of collectFromInputItems(items)) ids.add(id)
+    let currencyCode: string | undefined
     if (cart_id) {
-      for (const id of await collectFromCartItems(cart_id, container)) {
+      const fromCart = await collectFromCartItems(cart_id, container)
+      currencyCode = fromCart.currencyCode
+      for (const id of fromCart.offerIds) {
         ids.add(id)
       }
     }
@@ -189,6 +255,7 @@ refreshCartItemsWorkflow.hooks.setPricingContext(
       return new StepResponse({})
     }
     const offerIds = Array.from(ids)
+    await assertPricedInCartCurrency(container, currencyCode, offerIds)
     const entitlements = await entitlementsFor(container, cart_id, offerIds)
     return new StepResponse(
       entitlements.length
