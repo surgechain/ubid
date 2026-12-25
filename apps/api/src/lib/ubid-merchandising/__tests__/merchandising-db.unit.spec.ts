@@ -239,7 +239,10 @@ describe("display price — a strikethrough only when history backs it", () => {
 
   it("compares the LIVE PROMO price against recorded base history", async () => {
     // The buyer's question is "what would I normally pay", so the "was" is the
-    // base price's story, not the promotional row's.
+    // base price's story, not the promotional row's. And of the two base prices
+    // in the window it is the LOWER one — 1800 is what this buyer would pay
+    // with the deal gone, so "was 2000" would quote a price the seller has
+    // already abandoned.
     const base = await addPrice("offer_k", 2000)
     await client.query(`UPDATE price SET amount = 1800 WHERE id = $1`, [base])
     await addList("plist_k", { ends: new Date(Date.now() + 3600000).toISOString() })
@@ -247,8 +250,72 @@ describe("display price — a strikethrough only when history backs it", () => {
     const d = await displayPriceFor(knex, "offer_k", "php")
     expect(d!.source).toBe("PROMOTION")
     expect(d!.now_minor).toBe(90000)
+    expect(d!.was_minor).toBe(180000)
+    expect(d!.discount_pct).toBe(50)
+  })
+
+  it("🔑 REFUSES the raise-then-deal attack end to end", async () => {
+    // The C-9 attack, through the shapes the shipped routes produce: base at
+    // 2000, raised to 9000 for one round trip, dropped back, then a flash deal
+    // a peso under base. Advertised "was 9000, −77%" before the reference rule
+    // changed. The spike is not the lowest price above the deal, and the real
+    // reference (2000) leaves nothing to claim.
+    const base = await addPrice("offer_attack", 2000)
+    await client.query(`UPDATE price SET amount = 9000 WHERE id = $1`, [base])
+    await client.query(`UPDATE price SET amount = 2000 WHERE id = $1`, [base])
+    await addList("plist_attack", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_attack", 1999, { list: "plist_attack" })
+
+    const d = await displayPriceFor(knex, "offer_attack", "php")
+    expect(d!.source).toBe("PROMOTION")
+    expect(d!.now_minor).toBe(199900)
+    expect(d!.was_minor).toBeUndefined()
+    expect(d!.discount_pct).toBeUndefined()
+  })
+
+  it("🔑 a spike cannot inflate a REAL discount either", async () => {
+    // Same history, a deal that genuinely undercuts the base. The "was" is the
+    // price the seller actually held (2000), never the 9000 spike.
+    const base = await addPrice("offer_spike", 2000)
+    await client.query(`UPDATE price SET amount = 9000 WHERE id = $1`, [base])
+    await client.query(`UPDATE price SET amount = 2000 WHERE id = $1`, [base])
+    await addList("plist_spike", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_spike", 1000, { list: "plist_spike" })
+
+    const d = await displayPriceFor(knex, "offer_spike", "php")
     expect(d!.was_minor).toBe(200000)
-    expect(d!.discount_pct).toBe(55)
+    expect(d!.discount_pct).toBe(50)
+  })
+
+  it("a long-standing higher price still substantiates a deal", async () => {
+    // The lane has to keep working: one price, held, then discounted.
+    await addPrice("offer_honest", 1999)
+    await addList("plist_honest", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_honest", 999, { list: "plist_honest" })
+
+    const d = await displayPriceFor(knex, "offer_honest", "php")
+    expect(d!.was_minor).toBe(199900)
+    expect(d!.discount_pct).toBe(50)
+  })
+
+  it("🔑 a BASELINE never backs a 'was', even with observed changes beside it", async () => {
+    // The guard used to fire only when the window held nothing BUT a baseline,
+    // so one real change let the baseline back the claim. Here the baseline
+    // (2000) is the lowest amount above the deal price and would be chosen by a
+    // plain window minimum; the lowest OBSERVED price above it is 2500.
+    await client.query(`ALTER TABLE price DISABLE TRIGGER ubid_price_recorder_ins`)
+    const base = await addPrice("offer_bl", 2000)
+    await client.query(`ALTER TABLE price ENABLE TRIGGER ubid_price_recorder_ins`)
+    await establishBaseline(knex)
+    await client.query(`UPDATE price SET amount = 3000 WHERE id = $1`, [base])
+    await client.query(`UPDATE price SET amount = 2500 WHERE id = $1`, [base])
+    await addList("plist_bl", { ends: new Date(Date.now() + 3600000).toISOString() })
+    await addPrice("offer_bl", 1000, { list: "plist_bl" })
+
+    const d = await displayPriceFor(knex, "offer_bl", "php")
+    expect(d!.was_minor).toBe(250000)
+    expect(d!.was_minor).not.toBe(200000)
+    expect(d!.discount_pct).toBe(60)
   })
 
   it("carries the deal's end time so a countdown is not invented", async () => {

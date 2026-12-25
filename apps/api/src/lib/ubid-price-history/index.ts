@@ -99,8 +99,9 @@ export const historyFor = async (knex: any, price_id: string): Promise<PriceHist
 /**
  * The highest price actually recorded in a window.
  *
- * This is what a "was" price may be drawn from — a number someone could have
- * paid, within a stated window, not the largest number ever seen.
+ * A diagnostic only. It is deliberately NOT the source of a "was" price: see
+ * `referencePriceFor` for why the highest recorded price is the one number a
+ * seller can manufacture at will.
  */
 export const highestRecorded = async (
   knex: any, price_id: string, since: Date | string
@@ -121,6 +122,66 @@ export interface Substantiation {
   observed_at: Date
 }
 
+type SqlRunner = {
+  raw: (
+    sql: string,
+    binds?: Record<string, unknown>
+  ) => Promise<{ rows: Array<Record<string, unknown>> }>
+}
+
+/**
+ * How far back a reference price may be drawn from.
+ *
+ * This is the N of the rule below: the reference is the lowest price of the
+ * prior N days. 30 is the Omnibus Directive's period, and the period the
+ * roadmap's "was" copy already implies.
+ */
+export const REFERENCE_WINDOW_DAYS = 30
+
+/**
+ * The reference price a "was" may be drawn from, or null.
+ *
+ * ⚖️ The rule is Omnibus: the reference is the LOWEST price recorded in the
+ * window, not the highest. Taking the highest was the defect — a seller could
+ * raise the base to any number, drop it back a second later, and the spike
+ * stood as a "was" for the next 30 days even though nobody could ever have
+ * paid it. A duration requirement would be the other way to close that, but
+ * the lowest-price rule needs none and is the stronger of the two: a brief
+ * spike can never BE the minimum, and a brief dip can only lower the reference,
+ * which understates the discount. The only way to raise the reference is to
+ * actually hold a higher price for the whole window — which is exactly the
+ * thing a "was" claims happened.
+ *
+ * Two exclusions on top of it:
+ * - BASELINE rows are never candidates. A baseline is where recording began,
+ *   not a price we watched anyone be offered.
+ * - Amounts at or below the current price are never candidates: the reference
+ *   has to be a price the current one is a reduction FROM. Excluding them is
+ *   what makes "lowest" mean "lowest price above today's", rather than
+ *   collapsing onto the sale price itself.
+ */
+export const referencePriceFor = async (
+  knex: SqlRunner,
+  price_id: string,
+  current_minor: number,
+  window_start: Date | string
+): Promise<{ amount_minor: number; observed_at: Date } | null> => {
+  const { rows } = await knex.raw(
+    `SELECT amount_minor, observed_at FROM ubid_price_history
+      WHERE price_id = :p AND observed_at >= :since AND amount_minor IS NOT NULL
+        AND change_type <> 'BASELINE'
+        AND amount_minor > :current
+      ORDER BY amount_minor ASC, observed_at ASC
+      LIMIT 1`,
+    { p: price_id, since: window_start, current: current_minor }
+  )
+  if (!rows[0]) return null
+  return {
+    amount_minor: Number(rows[0].amount_minor),
+    observed_at: new Date(rows[0].observed_at as string | Date),
+  }
+}
+
 /**
  * Substantiate a discount claim, or refuse it.
  *
@@ -129,56 +190,55 @@ export interface Substantiation {
  * "never show a percentage uBid cannot back".
  */
 export const substantiateDiscount = async (
-  knex: any,
+  knex: SqlRunner,
   price_id: string,
   current_minor: number,
   window_start: Date | string
 ): Promise<Substantiation> => {
-  const { rows } = await knex.raw(
-    `SELECT amount_minor, observed_at FROM ubid_price_history
-      WHERE price_id = :p AND observed_at >= :since AND amount_minor IS NOT NULL
-      ORDER BY amount_minor DESC, observed_at DESC LIMIT 1`,
+  const { rows: counts } = await knex.raw(
+    `SELECT count(*)::int AS recorded,
+            count(*) FILTER (WHERE change_type <> 'BASELINE')::int AS observed
+       FROM ubid_price_history
+      WHERE price_id = :p AND observed_at >= :since AND amount_minor IS NOT NULL`,
     { p: price_id, since: window_start }
   )
-  if (!rows[0]) {
+  if (Number(counts[0].recorded) === 0) {
     throw new UnsubstantiatedClaim(
       `no price recorded for ${price_id} since ${new Date(window_start).toISOString()}`
     )
   }
-  const was = Number(rows[0].amount_minor)
-  const firstEver = await knex.raw(
-    `SELECT change_type FROM ubid_price_history
-      WHERE price_id = :p ORDER BY observed_at ASC, id ASC LIMIT 1`,
-    { p: price_id }
-  )
-  // A BASELINE is where recording began, not a price we watched anyone be
-  // offered. Using it as a "was" would claim knowledge of a period we have
-  // none of — the one dishonest move this whole card exists to prevent.
-  if (firstEver.rows[0]?.change_type === "BASELINE" && rows.length === 1) {
-    const { rows: observed } = await knex.raw(
-      `SELECT count(*)::int c FROM ubid_price_history
-        WHERE price_id = :p AND change_type <> 'BASELINE' AND observed_at >= :since`,
-      { p: price_id, since: window_start }
-    )
-    if (observed[0].c === 0) {
-      throw new UnsubstantiatedClaim(
-        `only a BASELINE exists for ${price_id}; no observed price change to back a discount`
-      )
-    }
-  }
-  if (was <= current_minor) {
+  if (Number(counts[0].observed) === 0) {
     throw new UnsubstantiatedClaim(
-      `recorded high (${was}) is not above the current price (${current_minor}) — there is no discount`
+      `only a BASELINE exists for ${price_id}; no observed price change to back a discount`
     )
   }
+
+  const reference = await referencePriceFor(knex, price_id, current_minor, window_start)
+  if (!reference) {
+    throw new UnsubstantiatedClaim(
+      `no observed price above the current price (${current_minor}) for ${price_id} in the window — there is no discount`
+    )
+  }
+
+  const was = reference.amount_minor
+  // Rounded down: overstating a discount by a rounding step is the error that
+  // matters to a buyer, and to a regulator.
+  const discount_pct = Math.floor(((was - current_minor) / was) * 100)
+  // A cut too small to round to one percent is not a sale. Serving it as
+  // "was ₱2,000, −0%" puts a strikethrough on the screen that claims nothing,
+  // which is the same lie in a smaller font.
+  if (discount_pct <= 0) {
+    throw new UnsubstantiatedClaim(
+      `the drop from ${was} to ${current_minor} rounds down to ${discount_pct}% — there is no discount worth claiming`
+    )
+  }
+
   return {
     was_minor: was,
     now_minor: current_minor,
-    // Rounded down: overstating a discount by a rounding step is the error
-    // that matters to a buyer, and to a regulator.
-    discount_pct: Math.floor(((was - current_minor) / was) * 100),
+    discount_pct,
     window_start: new Date(window_start),
-    observed_at: new Date(rows[0].observed_at),
+    observed_at: reference.observed_at,
   }
 }
 

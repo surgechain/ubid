@@ -14,7 +14,9 @@
  * computed guess becomes a strikethrough.
  */
 
-import { substantiateDiscount, UnsubstantiatedClaim } from "../ubid-price-history"
+import {
+  REFERENCE_WINDOW_DAYS, substantiateDiscount, UnsubstantiatedClaim,
+} from "../ubid-price-history"
 
 export { UnsubstantiatedClaim }
 
@@ -160,7 +162,9 @@ export const displayPriceFor = async (
     return out
   }
 
-  const since = new Date(Date.now() - (opts.window_days ?? 30) * 86400000)
+  const since = new Date(
+    Date.now() - (opts.window_days ?? REFERENCE_WINDOW_DAYS) * 86400000
+  )
   try {
     const s = await substantiateDiscount(knex, priceRows[0].id, effective.amount_minor, since)
     out.was_minor = s.was_minor

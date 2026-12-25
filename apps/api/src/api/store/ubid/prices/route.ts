@@ -179,11 +179,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     // them. Pairing a "was" with a price we are no longer quoting would make
     // the percentage wrong, so the strikethrough is dropped instead.
     // 🔑 A strikethrough requires an actual promotion. `substantiateDiscount`
-    // takes the highest price in the window with no duration requirement, so on
-    // a BASE price a seller could list at 2000, raise to 9000, drop back to
-    // 2000 and have this surface advertise "was 9000, -77%" with no deal in
-    // existence. Gating on PROMOTION means the "was" is only ever shown
-    // alongside a price list that is actually discounting something.
+    // now draws the reference from the LOWEST observed price above the current
+    // one, so a raise-then-drop spike can no longer become a "was"; gating on
+    // PROMOTION on top of that keeps the strikethrough tied to a price list
+    // that is actually discounting something.
     if (
       effective.source === "PROMOTION" &&
       display?.was_minor !== undefined &&

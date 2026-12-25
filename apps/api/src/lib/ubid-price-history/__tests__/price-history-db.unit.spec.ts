@@ -299,6 +299,58 @@ describe("a discount claim must be backed, or refused", () => {
     await expect(substantiateDiscount(knex, "price_never", 100, since()))
       .rejects.toThrow(UnsubstantiatedClaim)
   })
+
+  it("🔑 REFUSES a 'was' manufactured by raising the price and dropping it back", async () => {
+    // 2000 for weeks, 9000 for one HTTP round trip, 2000 again, then a deal a
+    // peso under base. The old maximum-in-window rule served "was 9000, −77%".
+    await insertPrice("price_spike", 2000)
+    await client.query(`UPDATE price SET amount = 9000 WHERE id = 'price_spike'`)
+    await client.query(`UPDATE price SET amount = 2000 WHERE id = 'price_spike'`)
+    await expect(substantiateDiscount(knex, "price_spike", 199900, since()))
+      .rejects.toThrow(UnsubstantiatedClaim)
+  })
+
+  it("🔑 draws the reference from the LOWEST price above the deal, not the spike", async () => {
+    await insertPrice("price_spike2", 2000)
+    await client.query(`UPDATE price SET amount = 9000 WHERE id = 'price_spike2'`)
+    await client.query(`UPDATE price SET amount = 2000 WHERE id = 'price_spike2'`)
+    const s = await substantiateDiscount(knex, "price_spike2", 100000, since())
+    expect(s.was_minor).toBe(200000)
+    expect(s.discount_pct).toBe(50)
+  })
+
+  it("REFUSES a discount that rounds down to 0% — a 0% strikethrough is not a sale", async () => {
+    await insertPrice("price_zero", 2000)
+    await client.query(`UPDATE price SET amount = 1800 WHERE id = 'price_zero'`)
+    // One centavo under the reference: real, and not worth a strikethrough.
+    await expect(substantiateDiscount(knex, "price_zero", 179999, since()))
+      .rejects.toThrow(/rounds down to 0%/)
+  })
+
+  it("still substantiates a genuine drop from a long-standing price", async () => {
+    await insertPrice("price_long", 2500)
+    await client.query(`UPDATE price SET amount = 1250 WHERE id = 'price_long'`)
+    const s = await substantiateDiscount(knex, "price_long", 125000, since())
+    expect(s.was_minor).toBe(250000)
+    expect(s.discount_pct).toBe(50)
+  })
+
+  it("🔑 never uses a BASELINE as the reference even when an observed change exists", async () => {
+    // The baseline (2000) is the lowest amount above the current price, so a
+    // reference rule that merely took the window minimum would land on it. It
+    // is not a price anyone was watched being offered, so the reference has to
+    // be the lowest OBSERVED price above the current one instead — 2500.
+    await client.query(`ALTER TABLE price DISABLE TRIGGER ubid_price_recorder_ins`)
+    await insertPrice("price_bl2", 2000)
+    await client.query(`ALTER TABLE price ENABLE TRIGGER ubid_price_recorder_ins`)
+    await establishBaseline(knex)
+    await client.query(`UPDATE price SET amount = 3000 WHERE id = 'price_bl2'`)
+    await client.query(`UPDATE price SET amount = 2500 WHERE id = 'price_bl2'`)
+    const s = await substantiateDiscount(knex, "price_bl2", 100000, since())
+    expect(s.was_minor).toBe(250000)
+    expect(s.was_minor).not.toBe(200000)
+    expect(s.discount_pct).toBe(60)
+  })
 })
 
 describe("reconciliation", () => {
