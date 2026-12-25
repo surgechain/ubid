@@ -62,6 +62,23 @@ const runnerFor = (c: Client): SqlRunner => ({
 let knex: SqlRunner
 
 /**
+ * A runner that works normally except for statements touching one table.
+ *
+ * The all-or-nothing `broken` runner cannot express the failures that matter
+ * most: the catalogue reads fine, the flag reads fine, and ONE of the reads
+ * behind a number fails. That is the shape of a real partial outage, and it is
+ * the shape the fail-closed branches were written for.
+ */
+const failingOn = (table: string): SqlRunner => ({
+  raw: async (sql: string, binds: Record<string, unknown> = {}) => {
+    if (sql.includes(table)) {
+      throw new Error(`relation "${table}" is unavailable`)
+    }
+    return knex.raw(sql, binds)
+  },
+})
+
+/**
  * Only the columns the mission counters touch, of the real Medusa/Mercur
  * tables. The migrations under test do not create these — they are someone
  * else's schema, and the point of reading them is that missions are paid from
@@ -166,7 +183,14 @@ const browsedFive = async (customer_id: string, at: Date = AT) => {
 /** A review this customer wrote, on this customer's own order. */
 const reviewedAnOrder = async (
   customer_id: string,
-  opts: { at?: Date; linkCustomer?: boolean; linkOrder?: boolean; orderOwner?: string } = {}
+  opts: {
+    at?: Date
+    linkCustomer?: boolean
+    linkOrder?: boolean
+    orderOwner?: string
+    /** Who the review module says WROTE it. Defaults to the customer. */
+    author?: string
+  } = {}
 ) => {
   const at = opts.at ?? AT
   const order_id = id("order")
@@ -180,7 +204,7 @@ const reviewedAnOrder = async (
     await client.query(
       `INSERT INTO customer_customer_review_review (id, customer_id, review_id)
        VALUES ($1, $2, $3)`,
-      [id("crr"), customer_id, review_id]
+      [id("crr"), opts.author ?? customer_id, review_id]
     )
   }
   if (opts.linkOrder !== false) {
@@ -410,11 +434,76 @@ describe("🔒 progress is counted from REAL rows, never from a client counter",
       (await countProgress(knex, mission, { customer_id: "cus_r2", at: AT })).complete
     ).toBe(false)
 
+    // Authored by nobody the review module knows: no author link at all.
+    await reviewedAnOrder("cus_r4", { linkCustomer: false })
+    expect(
+      (await countProgress(knex, mission, { customer_id: "cus_r4", at: AT })).complete
+    ).toBe(false)
+
+    // 🔑 On cus_r5's own order, but AUTHORED BY SOMEONE ELSE. The order link
+    // alone proves the review is about something they bought; it does not
+    // prove they wrote it. Without `crr.customer_id = :c` a seller's reply —
+    // or any review another party attached to this order — pays cus_r5 for
+    // work they did not do. Note the author link EXISTS here, so an inner
+    // join is not enough: the predicate on it is what refuses this row.
+    await reviewedAnOrder("cus_r5", { author: "cus_a_stranger" })
+    const foreign = await countProgress(knex, mission, {
+      customer_id: "cus_r5",
+      at: AT,
+    })
+    expect(foreign.progress_count).toBe(0)
+    expect(foreign.complete).toBe(false)
+    expect(foreign.measurable).toBe(true)
+    // And the stranger who wrote it is not paid for cus_r5's order either.
+    expect(
+      (await countProgress(knex, mission, { customer_id: "cus_a_stranger", at: AT }))
+        .progress_count
+    ).toBe(0)
+
     // Both links, both theirs: this is the real thing.
     await reviewedAnOrder("cus_r3")
     expect(
       (await countProgress(knex, mission, { customer_id: "cus_r3", at: AT })).complete
     ).toBe(true)
+  })
+
+  it("🔑 an unreadable count is UNMEASURABLE, not a confident zero", async () => {
+    // The rule this module states: "a failed read is not zero and not
+    // complete". `complete: false` alone does not distinguish "we checked and
+    // they have not done it" from "we could not check", and only the second
+    // must block a claim and stay off a surface. `measurable` is the whole
+    // difference, so it has to be asserted directly.
+    const mission = await definitionFor("browse_5")
+    await browsedFive("cus_unreadable")
+
+    // Sanity: with the event table readable this is complete and measurable.
+    const ok = await countProgress(knex, mission, {
+      customer_id: "cus_unreadable",
+      at: AT,
+    })
+    expect(ok).toMatchObject({ complete: true, measurable: true, progress_count: 5 })
+
+    const blind = await countProgress(failingOn("ubid_engagement_event"), mission, {
+      customer_id: "cus_unreadable",
+      at: AT,
+    })
+    expect(blind.measurable).toBe(false)
+    expect(blind.complete).toBe(false)
+    expect(blind.progress_count).toBe(0)
+    // The period key still resolves — the failure is the count, not the clock.
+    expect(blind.period_key).toBe(TODAY_KEY)
+
+    // And the claim path turns that into a refusal that names the cause,
+    // rather than telling a finished buyer they are INCOMPLETE.
+    await setFlag(true)
+    const res = await claimMission(failingOn("ubid_engagement_event"), {
+      customer_id: "cus_unreadable",
+      mission_key: "browse_5",
+      at: AT,
+    })
+    expect(res.granted).toBe(false)
+    expect(res.refusal).toBe("PROGRESS_UNAVAILABLE")
+    expect((await balanceFor(knex, "cus_unreadable", CURRENCY)).balance_minor).toBe(0)
   })
 
   it("a soft-deleted review stops counting", async () => {
@@ -880,6 +969,50 @@ describe("🔒 what the storefront is handed", () => {
     for (const m of missions) {
       expect(m.progress_count).toBeLessThanOrEqual(m.target_count)
     }
+  })
+
+  it("🔑 an unreadable claim history reads as ALREADY CLAIMED, never as claimable", async () => {
+    // `claimedPeriods` fails closed on purpose: if we cannot tell whether this
+    // buyer was already paid, the honest surface is "claimed", not a live
+    // button. Failing open here offers a claim the server cannot honour and,
+    // on the paths that pay before they check, pays twice.
+    await setFlag(true, 1000)
+    await browsedFive("cus_blindclaim")
+    await event("ADD_TO_CART", "cus_blindclaim", "prod_bc")
+
+    // Positive control: readable history, nothing claimed yet, so claimable.
+    const before = await missionProgressFor(knex, {
+      customer_id: "cus_blindclaim",
+      at: AT,
+      remaining_minor: 1000,
+    })
+    expect(before.find((m) => m.key === "browse_5")).toMatchObject({
+      complete: true,
+      claimed: false,
+      claimable: true,
+    })
+
+    // Now only the claim table is unreadable. The catalogue and the counts
+    // still work, so this is not the empty-catalogue path.
+    const blind = await missionProgressFor(failingOn("ubid_mission_claim"), {
+      customer_id: "cus_blindclaim",
+      at: AT,
+      remaining_minor: 1000,
+    })
+    expect(blind.length).toBe(before.length)
+    expect(blind.length).toBeGreaterThan(0)
+    for (const m of blind) {
+      expect(m.claimed).toBe(true)
+      expect(m.claimable).toBe(false)
+    }
+    // The completed ones are still reported complete — the uncertainty is
+    // about payment, not about what the buyer did.
+    expect(blind.find((m) => m.key === "browse_5")).toMatchObject({
+      complete: true,
+      measurable: true,
+      claimed: true,
+      claimable: false,
+    })
   })
 
   it("shows nothing it cannot read — an unreadable catalogue is an empty one", async () => {

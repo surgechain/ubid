@@ -13,7 +13,9 @@ import path from "path"
 import {
   displayPriceFor, effectivePriceFor, expiredButActiveLists, sweepExpiredPriceLists,
 } from "../index"
-import { establishBaseline } from "../../ubid-price-history"
+import {
+  REFERENCE_WINDOW_DAYS, establishBaseline, substantiateDiscount,
+} from "../../ubid-price-history"
 
 const MIGRATIONS = path.join(__dirname, "../../../../../../ops/migrations")
 const DB = `ubid_merch_test_${Date.now()}`
@@ -316,6 +318,58 @@ describe("display price — a strikethrough only when history backs it", () => {
     expect(d!.was_minor).toBe(250000)
     expect(d!.was_minor).not.toBe(200000)
     expect(d!.discount_pct).toBe(60)
+  })
+
+  it("🔑 the percentage is substantiateDiscount's VERBATIM, on a fraction that exposes a second rule", async () => {
+    // Every other case in this file lands on a whole percentage, where the
+    // guard's floor and any re-derivation agree — so none of them can tell
+    // whether the number came from the guard or from a second calculation
+    // beside it. 3000 → 1900 is 36.666…%: the guard floors it to 36, and any
+    // rounding rule written here would publish 37 — a percentage a buyer
+    // cannot reproduce from the two prices shown, and a percentage overstated
+    // in the direction that matters to a regulator.
+    const id = await addPrice("offer_frac", 3000)
+    await client.query(`UPDATE price SET amount = 1900 WHERE id = $1`, [id])
+
+    const d = await displayPriceFor(knex, "offer_frac", "php")
+    expect(d!.was_minor).toBe(300000)
+    expect(d!.now_minor).toBe(190000)
+    expect(d!.discount_pct).toBe(36)
+    expect(d!.discount_pct).not.toBe(37)
+
+    // And it is literally the guard's own number, not a matching one.
+    const guard = await substantiateDiscount(
+      knex,
+      id,
+      190000,
+      new Date(Date.now() - REFERENCE_WINDOW_DAYS * 86400000)
+    )
+    expect(d!.discount_pct).toBe(guard.discount_pct)
+    expect(d!.was_minor).toBe(guard.was_minor)
+  })
+
+  it("🔑 a PROMO row's own history is never the 'was' — the base price's is", async () => {
+    // The "was" answers "what would I normally pay", which is the BASE price's
+    // story. A promotional row has a history of its own, and it is exactly the
+    // history a seller controls freely: open a sale list high, cut it, and the
+    // list's own first price becomes a "was" nobody was ever charged as a
+    // normal price. With no base price there is no story to tell, and the
+    // honest answer is the reason — not a percentage drawn from the deal's
+    // own opening number.
+    await addList("plist_promo_only", {
+      ends: new Date(Date.now() + 3600000).toISOString(),
+    })
+    const promo = await addPrice("offer_po", 2000, { list: "plist_promo_only" })
+    await client.query(`UPDATE price SET amount = 1000 WHERE id = $1`, [promo])
+
+    const d = await displayPriceFor(knex, "offer_po", "php")
+    // The price itself still resolves — this is not an empty answer.
+    expect(d!.source).toBe("PROMOTION")
+    expect(d!.now_minor).toBe(100000)
+    // But no claim is attached to it.
+    expect(d!.was_minor).toBeUndefined()
+    expect(d!.discount_pct).toBeUndefined()
+    expect(d!.unsubstantiated_reason).toBe("no base price to draw history from")
   })
 
   it("🔑 prices the effective price it was HANDED, not one it re-reads", async () => {

@@ -242,6 +242,23 @@ describe("reconstructing what a buyer would have paid", () => {
     expect(await priceAt(knex, "price_u", before)).toBeNull()
   })
 
+  it("🔑 a WITHDRAWN price reads back as null, never as ₱0", async () => {
+    // A DELETED row carries no amount — the price was withdrawn, not reduced
+    // to zero. `toMinor` must pass that NULL through. If it coerces to 0 the
+    // caller is handed a concrete price claim ("it was ₱0.00") for a moment
+    // nobody was ever offered anything, which is precisely the number C-12
+    // exists to refuse.
+    await insertPrice("price_gone", 1000)
+    await client.query(`UPDATE price SET deleted_at = now() WHERE id = 'price_gone'`)
+
+    const at = await priceAt(knex, "price_gone", new Date())
+    expect(at).not.toBeNull()
+    expect(at!.change_type).toBe("DELETED")
+    expect(at!.amount_minor).toBeNull()
+    // Explicitly not the zero a coercion would produce.
+    expect(at!.amount_minor).not.toBe(0)
+  })
+
   it("reports the highest price actually recorded in a window", async () => {
     await insertPrice("price_v", 1000)
     await client.query(`UPDATE price SET amount = 1500 WHERE id = 'price_v'`)
@@ -401,6 +418,25 @@ describe("reconciliation", () => {
     expect(hit).toBeTruthy()
     expect(hit!.live_minor).toBe(40000)
     expect(hit!.recorded_minor).toBe(100000)
+  })
+
+  it("🔑 reports an unknown recorded amount as null, not as a ₱0 record", async () => {
+    // Withdraw then restore. Restoring changes nothing a buyer could see, so
+    // the recorder writes no row (by design) and the newest record for this
+    // live price stays the DELETED one, whose amount is NULL. The sweep must
+    // say "we have no recorded amount" — reporting 0 would read as "we
+    // recorded a ₱0 price", turning an absence of evidence into evidence.
+    await insertPrice("price_restored", 1000)
+    await client.query(`UPDATE price SET deleted_at = now() WHERE id = 'price_restored'`)
+    await client.query(`UPDATE price SET deleted_at = NULL WHERE id = 'price_restored'`)
+
+    const hit = (await findDivergedPrices(knex)).find(
+      (d) => d.price_id === "price_restored"
+    )
+    expect(hit).toBeTruthy()
+    expect(hit!.live_minor).toBe(100000)
+    expect(hit!.recorded_minor).toBeNull()
+    expect(hit!.recorded_minor).not.toBe(0)
   })
 
   it("is not blind in the other direction — a matching record reports clean", async () => {

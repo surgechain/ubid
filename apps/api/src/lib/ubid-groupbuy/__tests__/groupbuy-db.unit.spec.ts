@@ -88,6 +88,24 @@ const knex = {
   },
 }
 
+/**
+ * The same runner, except that statements naming one table fail.
+ *
+ * The module's headline claim — "null on a failed read, never 0" — is about a
+ * read that breaks while everything around it works. A runner that throws on
+ * every statement cannot witness it: the team would not load either, and the
+ * answer would be an absent view rather than a view with an unknown number in
+ * it.
+ */
+const knexFailingOn = (table: string) => ({
+  raw: async (sql: string, binds: Record<string, unknown> = {}) => {
+    if (sql.includes(table)) {
+      throw new Error(`relation "${table}" is unavailable`)
+    }
+    return knex.raw(sql, binds)
+  },
+})
+
 /** A minimal stand-in for Medusa's `price` table: the recorder triggers on it. */
 const PRICE_TABLE = `
   CREATE TABLE price (
@@ -288,6 +306,40 @@ describe("🔒 the headcount is the real join count", () => {
     expect(view?.needed).toBe(4)
     // No headcount means no tier applies, so no current price is asserted.
     expect(view?.current_unit_price_minor).toBeNull()
+  })
+
+  it("🔑 an UNREADABLE headcount is null, and nothing downstream turns it into 0", async () => {
+    // "Null on a failed read, never 0" is this module's stated rule, and 0 is
+    // the worst available lie here: a team that has filled would be shown to
+    // its own members as empty, with every tier unreached and the full target
+    // still "needed" — the exact opposite of the truth, stated confidently.
+    const price_id = await priceWithHistory()
+    const team = await makeTeam({
+      price_id, target: 3, tiers: [[1, 100000], [3, 80000]],
+    })
+    await joinTeam(knex, { team_id: team, customer_id: uid("cus") })
+    await joinTeam(knex, { team_id: team, customer_id: uid("cus") })
+    await joinTeam(knex, { team_id: team, customer_id: uid("cus") })
+
+    // Positive control: readable, and the team really has filled.
+    expect(await headcountFor(knex, team)).toBe(3)
+    expect((await teamView(knex, team))!.needed).toBe(0)
+
+    const blind = knexFailingOn("ubid_groupbuy_join")
+    expect(await headcountFor(blind, team)).toBeNull()
+    expect(await headcountFor(blind, team)).not.toBe(0)
+
+    // The view still renders — the team, its window and its tier prices are
+    // all readable — but every number derived from the count is withheld.
+    const view = await teamView(blind, team)
+    expect(view).not.toBeNull()
+    expect(view!.headcount).toBeNull()
+    expect(view!.needed).toBeNull()
+    expect(view!.current_unit_price_minor).toBeNull()
+    expect(view!.tiers.every((t) => t.reached === false)).toBe(true)
+    // Not the "we looked and the team is empty" answer.
+    expect(view!.headcount).not.toBe(0)
+    expect(view!.needed).not.toBe(3)
   })
 
   it("the count tracks real joins one at a time", async () => {
@@ -878,6 +930,41 @@ describe("🔒 a tier price is a discount claim and goes through the guard", () 
       discount_pct: null,
       was_minor: null,
     })
+  })
+
+  it("🔑 an UNEXPECTED guard failure is NO CLAIM, not an exception out of the view", async () => {
+    // The guard refuses in two ways: UnsubstantiatedClaim (a judged refusal)
+    // and anything else (a broken read). Only the first is exercised elsewhere
+    // in this file. The second must also come back as no claim — rethrowing
+    // takes the whole team view down over a percentage that was optional
+    // anyway, and turns "we could not check the discount" into "this team
+    // does not exist".
+    const price_id = await priceWithHistory()
+    const team = await makeTeam({
+      price_id, target: 3, tiers: [[1, 100000], [3, 80000]],
+    })
+
+    // Positive control: with history readable, the deep tier carries 11%.
+    expect(
+      (await teamView(knex, team))!.tiers.find((t) => t.min_headcount === 3)!.discount_pct
+    ).toBe(11)
+
+    const blind = knexFailingOn("ubid_price_history")
+    await expect(tierDiscountClaim(blind, price_id, 80000)).resolves.toEqual({
+      discount_pct: null,
+      was_minor: null,
+    })
+
+    const view = await teamView(blind, team)
+    expect(view).not.toBeNull()
+    // The headcount and the prices survive; only the claims are withheld.
+    expect(view!.headcount).toBe(0)
+    expect(view!.tiers).toHaveLength(2)
+    for (const t of view!.tiers) {
+      expect(t.discount_pct).toBeNull()
+      expect(t.was_minor).toBeNull()
+      expect(t.unit_price_minor).toBeGreaterThan(0)
+    }
   })
 
   it("a substantiated tier DOES carry its percentage, from the guard's own maths", async () => {

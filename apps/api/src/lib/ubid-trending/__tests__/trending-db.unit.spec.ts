@@ -400,6 +400,66 @@ describe("⛔ a quiet catalogue gets an EMPTY shelf, never padding", () => {
     expect(itemFor(shelf, "offer_y")).toBeUndefined()
   })
 
+  it("⛔ a candidate that scores ZERO is dropped, not shown with an empty signal", async () => {
+    // A zero-quantity order line is a real row — an item removed in a later
+    // order version keeps its link and reports quantity 0. It makes the offer
+    // a CANDIDATE (the sale read returns it) while proving no activity at all,
+    // which is exactly the state the `score <= 0` guard exists for: the offer
+    // reached the ranker because something adjacent moved, and must be dropped
+    // rather than padded onto the shelf wearing an empty signal.
+    await addSeller("sel_zero")
+    await addOffer("offer_zero", "sel_zero", "prod_zero")
+    await addOffer("offer_real", "sel_zero", "prod_real")
+    await addSale("offer_zero", 0)
+    await addEvents("ADD_TO_CART", "offer", "offer_real", 2)
+
+    // The candidate set itself refuses it — the guard is in realActivity, not
+    // only in whatever the shelf does with the list afterwards.
+    const until = new Date()
+    const candidates = await realActivity(knex, {
+      since: new Date(until.getTime() - 24 * 3600_000),
+      until,
+      weights: DEFAULT_WEIGHTS,
+      cap: 100,
+    })
+    expect(candidates.map((c) => c.offer_id)).toEqual(["offer_real"])
+
+    const shelf = await trendingShelf(knex)
+    expect(shelf.items.map((i) => i.offer_id)).toEqual(["offer_real"])
+    expect(itemFor(shelf, "offer_zero")).toBeUndefined()
+    // Every item on the shelf earned its place: no zero-score passengers.
+    for (const item of shelf.items) {
+      expect(item.signal.score).toBeGreaterThan(0)
+    }
+  })
+
+  it("⛔ zeroed weights empty the shelf — they do not reorder it by offer id", async () => {
+    // Weights are operator config and `configInt` accepts 0, so every weight
+    // can legitimately be zero. Then every candidate scores 0 and nothing has
+    // been shown to be trending. Dropping the `score <= 0` guard here does not
+    // merely admit one passenger: it admits EVERY candidate at score 0, and
+    // the total-order comparator falls through to the offer id — a shelf
+    // ranked by id, which is the one ranking this module forbids.
+    await addSeller("sel_w")
+    await addOffer("offer_w_b", "sel_w", "prod_w_b")
+    await addOffer("offer_w_a", "sel_w", "prod_w_a")
+    await addEvents("PRODUCT_VIEW", "offer", "offer_w_b", 9)
+    await addEvents("ADD_TO_CART", "offer", "offer_w_a", 4)
+
+    const until = new Date()
+    const since = new Date(until.getTime() - 24 * 3600_000)
+    const zeroed = { view: 0, add_to_cart: 0, unit_sold: 0 }
+
+    // Positive control: the same rows DO produce candidates under real weights.
+    expect(
+      (await realActivity(knex, { since, until, weights: DEFAULT_WEIGHTS, cap: 100 })).length
+    ).toBe(2)
+
+    expect(
+      await realActivity(knex, { since, until, weights: zeroed, cap: 100 })
+    ).toEqual([])
+  })
+
   it("best-deals is empty when no candidate's discount can be substantiated", async () => {
     await addSeller("sel_nodeal")
     await addOffer("offer_nd", "sel_nodeal", "prod_nd")
@@ -579,6 +639,69 @@ describe("⛔ the 24h window is real", () => {
     expect(shelf.window_start).toBe(
       new Date(now.getTime() - 24 * 3600_000).toISOString()
     )
+  })
+
+  it("⛔ a CANCELED order is not a sale, on either reader", async () => {
+    // A canceled order's rows stay in the table. Counting them puts units on
+    // the shelf that nobody bought and nobody kept — "N sold" inflated by the
+    // one event that proves the opposite. Both readers share the predicate, so
+    // both are asserted: a guard dropped from one and not the other is how the
+    // badge and the shelf came to disagree in the first place.
+    await addSale("offer_new", 2)
+    await addSale("offer_old", 9)
+    await client.query(
+      `UPDATE "order" SET canceled_at = now()
+        WHERE id IN (SELECT oi.order_id FROM order_item oi
+                      JOIN order_order_line_item_offer_offer link
+                        ON link.order_line_item_id = oi.item_id
+                     WHERE link.offer_id = 'offer_old')`
+    )
+
+    const until = new Date()
+    const since = new Date(until.getTime() - 24 * 3600_000)
+    const sales = await salesSince(knex, since, until, 100)
+
+    expect(sales.map((r) => r.offer_id)).toEqual(["offer_new"])
+    expect(sales[0].units).toBe(2)
+    // Scarcity's reader agrees: zero, not nine.
+    expect(await soldSince(knex, "offer_old", since)).toBe(0)
+
+    // And the canceled sale never reaches the shelf.
+    const shelf = await trendingShelf(knex)
+    expect(itemFor(shelf, "offer_old")).toBeUndefined()
+    expect(itemFor(shelf, "offer_new")!.signal.units_sold_24h).toBe(2)
+  })
+
+  it("⛔ an amended order counts ONE version, not every version it ever had", async () => {
+    // Medusa versions an order's items: an edit leaves the superseded
+    // `order_item` rows in place and bumps `order.version`. Joining without
+    // `o.version = oi.version` multiplies one sale by its edit history — 2
+    // units ordered and later amended to 5 reads as 7 sold.
+    await addSale("offer_new", 5)
+    await client.query(
+      `INSERT INTO order_item (id, item_id, order_id, version, quantity)
+       SELECT oi.id || '_v2', oi.item_id, oi.order_id, 2, 9
+         FROM order_item oi
+         JOIN order_order_line_item_offer_offer link
+           ON link.order_line_item_id = oi.item_id
+        WHERE link.offer_id = 'offer_new'`
+    )
+    await client.query(
+      `UPDATE "order" o SET version = 2
+        WHERE EXISTS (SELECT 1 FROM order_item oi
+                       JOIN order_order_line_item_offer_offer link
+                         ON link.order_line_item_id = oi.item_id
+                      WHERE oi.order_id = o.id AND link.offer_id = 'offer_new')`
+    )
+
+    const until = new Date()
+    const since = new Date(until.getTime() - 24 * 3600_000)
+    const sales = await salesSince(knex, since, until, 100)
+
+    // The live version says 9. Not 14, and not 5.
+    expect(sales.find((r) => r.offer_id === "offer_new")!.units).toBe(9)
+    expect(sales.find((r) => r.offer_id === "offer_new")!.orders).toBe(1)
+    expect(await soldSince(knex, "offer_new", since)).toBe(9)
   })
 
   it("🔑 the shelf's unit count agrees with scarcity's, so there is one truth", async () => {

@@ -1153,6 +1153,36 @@ describe("🔒 seller-side conversion — real units, and only the seller's own"
     expect(c!.read_failed).toBe(false)
   })
 
+  it("🔑 nothing to count and no range to count it in are UNMEASURABLE — null, never 0", async () => {
+    // Both of these are "we did not look", and 0 is "we looked and nobody
+    // bought it". A seller reading 0 concludes their deal failed; they must
+    // read "unknown" instead. An empty candidate list happens to a deal whose
+    // priced offers have all been withdrawn, and a zero-length range happens
+    // to the before-window stretch of a deal that starts at its own baseline.
+    const offer = await anOffer(SELLER_A)
+    await anOrder(offer, 7, at(-HOUR))
+
+    // Positive control: with offers and a real range, the reader works.
+    expect(
+      await unitsSoldForSellerOffers(knex, SELLER_A, [offer], at(-2 * HOUR), NOW)
+    ).toBe(7)
+
+    // Nothing to count.
+    const noOffers = await unitsSoldForSellerOffers(knex, SELLER_A, [], at(-2 * HOUR), NOW)
+    expect(noOffers).toBeNull()
+    expect(noOffers).not.toBe(0)
+
+    // No range to count inside: zero-length, then inverted.
+    const empty = await unitsSoldForSellerOffers(knex, SELLER_A, [offer], NOW, NOW)
+    expect(empty).toBeNull()
+    expect(empty).not.toBe(0)
+    const inverted = await unitsSoldForSellerOffers(
+      knex, SELLER_A, [offer], NOW, at(-2 * HOUR)
+    )
+    expect(inverted).toBeNull()
+    expect(inverted).not.toBe(0)
+  })
+
   it("an upcoming deal is NOT measurable — null, never 0", async () => {
     const offer = await anOffer(SELLER_A)
     const deal = await aDeal({ offer, starts_at: at(2 * HOUR), ends_at: at(5 * HOUR) })

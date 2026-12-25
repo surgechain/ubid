@@ -448,6 +448,18 @@ describe("🔒 self, mutual and re-referral are all refused", () => {
       linkReferral(knex, { code: friendCode.code, referred_customer_id: REFERRER })
     ).rejects.toThrow(/cannot refer each other/)
 
+    // 🔑 The APPLICATION guard, not only the database backstop. Both refusals
+    // carry the same sentence, so matching the message alone cannot tell them
+    // apart — and with the pre-check gone the storefront stops receiving a
+    // named refusal it can act on and starts receiving a raw constraint error.
+    // The named code is the assertion that distinguishes them.
+    await expect(
+      linkReferral(knex, { code: friendCode.code, referred_customer_id: REFERRER })
+    ).rejects.toMatchObject({
+      name: "ReferralRejected",
+      code: "MUTUAL_REFERRAL",
+    })
+
     // Straight at the table, past every application check.
     await expect(
       client.query(
@@ -566,6 +578,66 @@ describe("⛔ only the FIRST order counts", () => {
     })
     const facts = { id: order, customer_id: FRIEND, created_at: new Date("2026-12-10T00:00:00Z"), canceled: false }
     expect((await isFirstOrder(knex, FRIEND, facts)).first).toBe(true)
+  })
+
+  it("🔑 ANOTHER buyer's earlier orders are not this buyer's history", async () => {
+    // "First order" is a question about one account. Counting the whole table
+    // makes a genuine first order look like a repeat the moment anyone else in
+    // the marketplace has ordered before — which, after launch, is everyone —
+    // and silently kills the payout for every real referral.
+    await link()
+    await seedOrder("ord_stranger_1", "cus_stranger", {
+      created_at: "2026-11-01T00:00:00Z",
+    })
+    await seedOrder("ord_stranger_2", "cus_stranger", {
+      created_at: "2026-11-02T00:00:00Z",
+    })
+    const order = await seedOrder("ord_friend_first", FRIEND, {
+      created_at: "2026-12-10T00:00:00Z",
+    })
+    const facts = {
+      id: order,
+      customer_id: FRIEND,
+      created_at: new Date("2026-12-10T00:00:00Z"),
+      canceled: false,
+    }
+
+    const verdict = await isFirstOrder(knex, FRIEND, facts)
+    expect(verdict.earlier).toBe(0)
+    expect(verdict.first).toBe(true)
+
+    // Positive control, same table: the stranger's SECOND order is correctly
+    // not a first order, so the counter is capable of saying "not first".
+    expect(
+      await isFirstOrder(knex, "cus_stranger", {
+        id: "ord_stranger_2",
+        customer_id: "cus_stranger",
+        created_at: new Date("2026-11-02T00:00:00Z"),
+        canceled: false,
+      })
+    ).toEqual({ first: false, earlier: 1 })
+  })
+
+  it("🔑 an order with NO created_at is not a first order — the gate fails closed", async () => {
+    // The "(created_at, id) <" comparison is NULL for every row when the
+    // order's own timestamp is missing, so the count comes back 0 and every
+    // order looks like a first order. That is the one fail-OPEN on this path:
+    // it pays on any order at all. The refusal must be explicit, and
+    // `earlier: -1` is how it is marked as "not counted" rather than "counted
+    // and found to be none".
+    await link()
+    await seedOrder("ord_nots", FRIEND, { created_at: "2026-12-10T00:00:00Z" })
+
+    const verdict = await isFirstOrder(knex, FRIEND, {
+      id: "ord_nots",
+      customer_id: FRIEND,
+      created_at: null,
+      canceled: false,
+    })
+    expect(verdict.first).toBe(false)
+    expect(verdict.earlier).toBe(-1)
+    // Not the "counted, and there were none" answer.
+    expect(verdict.earlier).not.toBe(0)
   })
 })
 

@@ -292,6 +292,38 @@ describe("feature flags — fail closed", () => {
     expect(badges).toEqual({ low_stock: null, sold_24h: null, carts_now: null })
   })
 
+  it("🔑 flags off means no badge is computed AND no scarcity table is read", async () => {
+    // "Flags off means no UI and no query" is a claim about the STATEMENTS
+    // issued, and the returned badges cannot witness it: with both flags off
+    // the all-null answer is identical whether the reads were skipped or ran
+    // and were discarded. So the statements are recorded.
+    const seen: string[] = []
+    const watched = {
+      raw: async (sql: string, binds: Record<string, unknown> = {}) => {
+        seen.push(sql)
+        return knex.raw(sql, binds)
+      },
+    }
+
+    const badges = await scarcityBadgesFor(watched, "offer_1", "var_1")
+    expect(badges).toEqual({ low_stock: null, sold_24h: null, carts_now: null })
+
+    // Exactly the two flag lookups, and nothing else.
+    expect(seen).toHaveLength(2)
+    for (const sql of seen) {
+      expect(sql).toContain("ubid_engagement_flag")
+    }
+    for (const table of [
+      "offer_inventory_item",
+      "inventory_level",
+      "order_order_line_item_offer_offer",
+      "order_item",
+      "cart_line_item_offer_offer",
+    ]) {
+      expect(seen.some((sql) => sql.includes(table))).toBe(false)
+    }
+  })
+
   it("config falls back when absent or nonsense", async () => {
     const flag = { key: "k", enabled: true, config: { threshold: -2, other: "x" } }
     expect(configInt(flag, "threshold", 5)).toBe(5)
@@ -317,6 +349,27 @@ describe("🔒 scarcity badges cannot fabricate urgency", () => {
   it("🔑 a product with no sales and no carts shows nothing", () => {
     const badges = badgesFrom(SIGNAL({ stock: null, sold_24h: 0, carts_now: 0 }), OPTS)
     expect(badges).toEqual({ low_stock: null, sold_24h: null, carts_now: null })
+  })
+
+  it("🔑 a configured minimum of ZERO publishes nothing — the floor is 1", () => {
+    // `configInt` accepts 0, so `min_sold_24h: 0` and `min_carts: 0` are
+    // reachable operator config, not hypotheticals. Without the floor
+    // `0 >= 0` holds and EVERY product in the catalogue starts carrying
+    // "0 sold in the last 24h" and "0 people have this in their cart" — a
+    // badge that is true, useless, and reads as a broken page.
+    expect(configInt({ key: "social_proof", enabled: true, config: { min_sold_24h: 0 } }, "min_sold_24h", 3)).toBe(0)
+
+    const zeroed = { ...OPTS, minSold: 0, minCarts: 0 }
+    expect(badgesFrom(SIGNAL({ sold_24h: 0, carts_now: 0 }), zeroed)).toEqual({
+      low_stock: 3,
+      sold_24h: null,
+      carts_now: null,
+    })
+    // The floor is 1, not a blanket suppression: one real sale still shows.
+    expect(badgesFrom(SIGNAL({ sold_24h: 1, carts_now: 1 }), zeroed)).toMatchObject({
+      sold_24h: 1,
+      carts_now: 1,
+    })
   })
 
   it("suppresses a true number below the minimum, and never invents one", () => {
