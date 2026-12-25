@@ -329,8 +329,27 @@ describe("🔒 the mapping onto Medusa's promotion module", () => {
   })
 
   it("🔑 refuses to issue at all without a secret, rather than minting a guessable code", () => {
-    expect(() => codeFor("spin:x", undefined)).toThrow(/at least 16 characters/)
+    // The secret is a DEFAULTED PARAMETER, and an explicitly passed `undefined`
+    // still triggers the default in JavaScript — so passing one would read the
+    // env this suite sets and assert nothing. Both variables `codeFor` falls
+    // back to are removed instead, and restored afterwards whatever happens.
+    const secret = process.env.UBID_COUPON_CODE_SECRET
+    const pepper = process.env.UBID_ENGAGEMENT_HASH_PEPPER
+    delete process.env.UBID_COUPON_CODE_SECRET
+    delete process.env.UBID_ENGAGEMENT_HASH_PEPPER
+    try {
+      expect(() => codeFor("spin:x")).toThrow(/at least 16 characters/)
+      expect(() => codeFor("spin:x", undefined)).toThrow(CouponRejected)
+    } finally {
+      if (secret === undefined) delete process.env.UBID_COUPON_CODE_SECRET
+      else process.env.UBID_COUPON_CODE_SECRET = secret
+      if (pepper === undefined) delete process.env.UBID_ENGAGEMENT_HASH_PEPPER
+      else process.env.UBID_ENGAGEMENT_HASH_PEPPER = pepper
+    }
+    // Too short to be a key is refused just as hard; the positive control says
+    // the refusal is not simply "always throws".
     expect(() => codeFor("spin:x", "short")).toThrow(CouponRejected)
+    expect(codeFor("spin:x", SECRET)).toMatch(/^UBID-[0-9A-HJKMNP-TV-Z]{16}$/)
   })
 })
 

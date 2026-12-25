@@ -5,6 +5,7 @@ import {
   DEFAULT_EXPIRY_DAYS,
   codeFor,
   promotionInputFor,
+  timestampFrom,
   validateSpec,
 } from "./promotions"
 import type { PromotionWriter } from "./promotions"
@@ -169,5 +170,5 @@ const expiryFor = async (knex: SqlRunner, promotion_id: string): Promise<Date> =
   if (!ends_at) {
     throw new CouponRejected(`promotion ${promotion_id} has no campaign window, so it has no expiry`)
   }
-  return new Date(String(ends_at))
+  return timestampFrom(ends_at)
 }

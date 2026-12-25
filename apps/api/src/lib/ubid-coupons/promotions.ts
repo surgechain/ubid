@@ -72,6 +72,20 @@ export interface PromotionInput {
 
 export const DEFAULT_EXPIRY_DAYS = 7
 
+/**
+ * A timestamp column as a Date, without losing its milliseconds.
+ *
+ * `pg` already hands back a Date for a timestamptz, and `new Date(String(d))`
+ * round-trips that Date through a textual form which has no milliseconds field
+ * at all — so a campaign ending at `…:05.998Z` reads back as `…:05.000Z`. The
+ * wallet's countdown and the cart's liveness check must be reading the same
+ * instant down to the millisecond, or the two can disagree about a coupon in
+ * its final second. So a value that is already a Date is passed through
+ * untouched, and only a textual timestamp is parsed.
+ */
+export const timestampFrom = (value: unknown): Date =>
+  value instanceof Date ? value : new Date(String(value))
+
 const CODE_SECRET_ENV = "UBID_COUPON_CODE_SECRET"
 const PEPPER_ENV = "UBID_ENGAGEMENT_HASH_PEPPER"
 
@@ -279,7 +293,7 @@ export const medusaPromotionWriter = (
     return {
       promotion_id: found.id,
       campaign_id,
-      ends_at: ends_at instanceof Date ? ends_at : new Date(ends_at),
+      ends_at: timestampFrom(ends_at),
     }
   },
 })
@@ -412,7 +426,7 @@ export const sqlPromotionWriter = (knex: SqlRunner): PromotionWriter => ({
       return {
         promotion_id: String(row.promotion_id),
         campaign_id: String(row.campaign_id),
-        ends_at: new Date(String(row.ends_at)),
+        ends_at: timestampFrom(row.ends_at),
       }
     } catch (e) {
       // A concurrent caller derived the same code from the same idempotency key
@@ -447,6 +461,6 @@ const existingPromotion = async (
   return {
     promotion_id: String(row.promotion_id),
     campaign_id: String(row.campaign_id),
-    ends_at: new Date(String(row.ends_at)),
+    ends_at: timestampFrom(row.ends_at),
   }
 }

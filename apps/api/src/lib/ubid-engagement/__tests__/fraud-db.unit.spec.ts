@@ -381,10 +381,27 @@ describe("🔒 device and IP are hashed, never stored raw", () => {
   })
 
   it("🔑 refuses to hash at all without a pepper, rather than writing a reversible digest", () => {
-    expect(() => hashIdentifier("203.0.113.9", undefined)).toThrow(RewardRejected)
+    // The pepper is a DEFAULTED PARAMETER, and in JavaScript an explicitly
+    // passed `undefined` still triggers the default — so `hashIdentifier(v,
+    // undefined)` reads the env var this suite sets and proves nothing. The
+    // deployment condition being asserted is "no pepper is configured", so the
+    // variable is actually removed, and restored afterwards whatever happens.
+    const configured = process.env.UBID_ENGAGEMENT_HASH_PEPPER
+    delete process.env.UBID_ENGAGEMENT_HASH_PEPPER
+    try {
+      expect(() => hashIdentifier("203.0.113.9")).toThrow(RewardRejected)
+      expect(() => hashIdentifier("203.0.113.9", undefined)).toThrow(RewardRejected)
+      expect(canHashIdentifiers()).toBe(false)
+      expect(canHashIdentifiers(undefined)).toBe(false)
+    } finally {
+      process.env.UBID_ENGAGEMENT_HASH_PEPPER = configured
+    }
+    // A pepper too short to be a key is refused just as hard, and the positive
+    // control says the refusal is not simply "always throws".
     expect(() => hashIdentifier("203.0.113.9", "short")).toThrow(/at least 16 characters/)
-    expect(canHashIdentifiers(undefined)).toBe(false)
+    expect(canHashIdentifiers("short")).toBe(false)
     expect(canHashIdentifiers(PEPPER)).toBe(true)
+    expect(hashIdentifier("203.0.113.9", PEPPER)).toMatch(/^[0-9a-f]{32}$/)
   })
 })
 

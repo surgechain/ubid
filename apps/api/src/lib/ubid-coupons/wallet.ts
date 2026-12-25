@@ -1,6 +1,7 @@
 import { configInt, flagFor } from "../ubid-engagement/flags"
 
 import { CouponNotApplicable } from "./errors"
+import { timestampFrom } from "./promotions"
 import type {
   Applicability,
   CouponSource,
@@ -94,8 +95,8 @@ const COUPON_SELECT = `
 interface CouponRow extends Record<string, unknown> {}
 
 const toCoupon = (row: CouponRow, expiring_within_seconds: number): WalletCoupon => {
-  const redeemed_at = row.redeemed_at === null ? null : new Date(String(row.redeemed_at))
-  const revoked_at = row.revoked_at === null ? null : new Date(String(row.revoked_at))
+  const redeemed_at = row.redeemed_at === null ? null : timestampFrom(row.redeemed_at)
+  const revoked_at = row.revoked_at === null ? null : timestampFrom(row.revoked_at)
   const live = row.live === true
   const seconds =
     row.seconds_remaining === null || row.seconds_remaining === undefined
@@ -128,10 +129,10 @@ const toCoupon = (row: CouponRow, expiring_within_seconds: number): WalletCoupon
     min_spend_minor:
       ruleMin === null || ruleMin === undefined ? Number(row.min_spend_minor) : Number(ruleMin),
     status,
-    expires_at: row.ends_at === null ? null : new Date(String(row.ends_at)).toISOString(),
+    expires_at: row.ends_at === null ? null : timestampFrom(row.ends_at).toISOString(),
     seconds_remaining: seconds,
     source_type: String(row.source_type) as CouponSource,
-    granted_at: new Date(String(row.created_at)).toISOString(),
+    granted_at: timestampFrom(row.created_at).toISOString(),
     redeemed_at: redeemed_at ? redeemed_at.toISOString() : null,
   }
 }
@@ -175,7 +176,7 @@ export const walletFor = async (
 
   const wallet: Wallet = { ...empty, server_now: new Date().toISOString() }
   if (rows[0]?.server_now) {
-    wallet.server_now = new Date(String(rows[0].server_now)).toISOString()
+    wallet.server_now = timestampFrom(rows[0].server_now).toISOString()
   }
 
   for (const row of rows) {
