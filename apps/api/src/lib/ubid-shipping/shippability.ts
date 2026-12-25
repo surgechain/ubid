@@ -8,6 +8,9 @@
  * data VISIBLE and to refuse to ship what has not been measured.
  */
 
+import {
+  attestParcel, attestationOf, SellerMeasurementConflict, UnmeasuredParcel,
+} from "./measured-parcel"
 import type {
   DimensionSource, Parcel, ShippableState, VariantShipping,
 } from "./types"
@@ -94,12 +97,18 @@ export function toParcel(
   const length_mm = requirePositiveInt("length_mm", v.length_mm)
   const width_mm = requirePositiveInt("width_mm", v.width_mm)
   const height_mm = requirePositiveInt("height_mm", v.height_mm)
-  return {
-    weight_grams, length_mm, width_mm, height_mm,
-    chargeable_weight_grams: chargeableGrams(
-      weight_grams, length_mm, width_mm, height_mm, divisor
-    ),
-  }
+  // Stamped, not merely returned: downstream a carrier is handed a bare
+  // `Parcel`, and without the stamp a hand-built literal carrying one of the
+  // 50 unsourced seed weights is indistinguishable from this.
+  return attestParcel(
+    {
+      weight_grams, length_mm, width_mm, height_mm,
+      chargeable_weight_grams: chargeableGrams(
+        weight_grams, length_mm, width_mm, height_mm, divisor
+      ),
+    },
+    { seller_id: v.seller_id ?? null, variant_ids: [v.variant_id] }
+  )
 }
 
 /**
@@ -115,16 +124,38 @@ export function combineParcels(parcels: Parcel[], divisor?: number): Parcel {
   if (parcels.length === 0) {
     throw new Error("cannot build a parcel from zero items")
   }
+
+  // Combining is not a laundering step. An unattested parcel mixed into a
+  // shipment would otherwise come out the far side attested, and a seller's
+  // measurements are never evidence about another seller's box.
+  const variant_ids: string[] = []
+  let seller_id: string | null = null
+  for (const p of parcels) {
+    const a = attestationOf(p)
+    if (!a) {
+      throw new UnmeasuredParcel("combineParcels", "an item has no measurement attestation")
+    }
+    variant_ids.push(...a.variant_ids)
+    if (a.seller_id === null) continue
+    if (seller_id !== null && seller_id !== a.seller_id) {
+      throw new SellerMeasurementConflict(seller_id, a.seller_id)
+    }
+    seller_id = a.seller_id
+  }
+
   const weight_grams = parcels.reduce((s, p) => s + p.weight_grams, 0)
   const length_mm = Math.max(...parcels.map((p) => p.length_mm))
   const width_mm = Math.max(...parcels.map((p) => p.width_mm))
   const height_mm = parcels.reduce((s, p) => s + p.height_mm, 0)
-  return {
-    weight_grams, length_mm, width_mm, height_mm,
-    chargeable_weight_grams: chargeableGrams(
-      weight_grams, length_mm, width_mm, height_mm, divisor
-    ),
-  }
+  return attestParcel(
+    {
+      weight_grams, length_mm, width_mm, height_mm,
+      chargeable_weight_grams: chargeableGrams(
+        weight_grams, length_mm, width_mm, height_mm, divisor
+      ),
+    },
+    { seller_id, variant_ids }
+  )
 }
 
 /**

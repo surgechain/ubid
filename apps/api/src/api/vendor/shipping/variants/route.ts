@@ -4,6 +4,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
 import {
   shippabilitySummary,
+  shippabilityWorklist,
   upsertVariantShipping,
   variantsOfferedBySeller,
 } from "../../../../lib/ubid-shipping/repo"
@@ -34,7 +35,26 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     : undefined
   // Scoped to the caller: a seller's worklist is their own measurements, and
   // the unscoped count leaked how many other sellers had measured a variant.
-  res.json({ summary: await shippabilitySummary(knex, sellerId, ids) })
+  const summary = await shippabilitySummary(knex, sellerId, ids)
+
+  // 🔑 `summary` counts rows in `ubid_variant_shipping`, so a seller who has
+  // never measured anything reads as four zeros rather than as a backlog —
+  // which is every seller today. `?view=worklist` answers the actionable
+  // question instead: which of MY offered variants a carrier cannot price, and
+  // what each one is missing. Kept behind a parameter so the existing response
+  // shape is unchanged for callers that only want the counts.
+  if (req.query.view === "worklist") {
+    const limit = Number.parseInt(String(req.query.limit ?? ""), 10)
+    return res.json({
+      summary,
+      worklist: await shippabilityWorklist(knex, sellerId, {
+        variant_ids: ids,
+        limit: Number.isInteger(limit) && limit > 0 ? limit : undefined,
+      }),
+    })
+  }
+
+  res.json({ summary })
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {

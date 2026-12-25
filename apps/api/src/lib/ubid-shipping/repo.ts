@@ -11,10 +11,12 @@
 import crypto from "crypto"
 
 import { validateOrigin, normalizeOrigin } from "./origin"
-import { deriveShippableState, missingMeasurements } from "./shippability"
+import {
+  canPublishForCarrier, deriveShippableState, missingMeasurements,
+} from "./shippability"
 import type {
   DimensionSource, PackageType, PickupAddressRow, PickupOrigin, Serviceability,
-  SqlRunner, VariantShipping,
+  ShippableState, SqlRunner, VariantShipping,
 } from "./types"
 
 export const newAddressId = () => `ubspa_${crypto.randomBytes(12).toString("hex")}`
@@ -320,6 +322,127 @@ export const shippabilitySummary = async (
   }
   for (const r of rows) out[r.shippable_state] = r.c
   return out
+}
+
+/**
+ * 🔒 The seller's own measurements for a set of variants.
+ *
+ * Scoped in the WHERE clause for the reason this file's header gives, and it is
+ * the read the publish gate runs on: 193 of 250 live variants are offered by
+ * 2-5 sellers, so "this variant is measured" is not a question that has one
+ * answer. A variant with no row for THIS seller is simply absent from the map,
+ * and absence is a refusal rather than a lookup somewhere else.
+ */
+export const variantShippingForSeller = async (
+  knex: SqlRunner, seller_id: string, variant_ids: string[]
+): Promise<Map<string, VariantShipping>> => {
+  if (!seller_id) {
+    throw new MeasurementRejected("seller_id is required to read measurements")
+  }
+  if (variant_ids.length === 0) return new Map()
+  const { rows } = await knex.raw<VariantShipping>(
+    `SELECT * FROM ubid_variant_shipping
+      WHERE seller_id = :s AND variant_id = ANY(:ids)`,
+    { s: seller_id, ids: [...new Set(variant_ids)] }
+  )
+  return new Map(rows.map((r) => [r.variant_id, r]))
+}
+
+export interface WorklistEntry {
+  variant_id: string
+  shippable_state: ShippableState
+  /** Which of the four measurements are absent or non-positive. */
+  missing: string[]
+  source: DimensionSource
+  /** False when this seller has no `ubid_variant_shipping` row at all. */
+  has_measurements_row: boolean
+  reason: string | null
+}
+
+/**
+ * F-30 · The seller's worklist: what is blocking THEIR catalogue, item by item.
+ *
+ * `shippabilitySummary` answers "how many", and its signature is left alone.
+ * It cannot answer this one, because it counts rows in
+ * `ubid_variant_shipping` — and a seller who has never measured anything has
+ * no rows, so the summary reports four zeros and the catalogue looks fine.
+ * Today that is every seller: the table holds 0 rows against 250 offered
+ * variants. The worklist therefore starts from `offer`, the seller-to-variant
+ * relation, and treats a missing row as missing everything.
+ *
+ * The state is derived through `deriveShippableState`, not re-expressed in
+ * SQL — a second copy of the rule in a CASE expression is a copy that drifts.
+ */
+export const shippabilityWorklist = async (
+  knex: SqlRunner,
+  seller_id: string,
+  opts: { variant_ids?: string[]; limit?: number } = {}
+): Promise<{
+  total_offered: number
+  blocked: number
+  without_measurements_row: number
+  entries: WorklistEntry[]
+}> => {
+  if (!seller_id) {
+    throw new MeasurementRejected("seller_id is required to build a worklist")
+  }
+  const scoped = opts.variant_ids?.length ? [...new Set(opts.variant_ids)] : null
+  const { rows } = await knex.raw<{
+    variant_id: string
+    weight_grams: number | null
+    length_mm: number | null
+    width_mm: number | null
+    height_mm: number | null
+    shippable_state: ShippableState | null
+    source: DimensionSource | null
+  }>(
+    `SELECT o.variant_id, vs.weight_grams, vs.length_mm, vs.width_mm,
+            vs.height_mm, vs.shippable_state, vs.source
+       FROM (
+         SELECT DISTINCT variant_id FROM offer
+          WHERE seller_id = :s AND deleted_at IS NULL
+            ${scoped ? "AND variant_id = ANY(:ids)" : ""}
+       ) o
+       LEFT JOIN ubid_variant_shipping vs
+         ON vs.seller_id = :s AND vs.variant_id = o.variant_id
+      ORDER BY o.variant_id`,
+    scoped ? { s: seller_id, ids: scoped } : { s: seller_id }
+  )
+
+  const entries: WorklistEntry[] = []
+  let without_measurements_row = 0
+  for (const r of rows) {
+    const has_measurements_row = r.shippable_state !== null
+    if (!has_measurements_row) without_measurements_row++
+    const candidate: Partial<VariantShipping> & { variant_id: string } = {
+      variant_id: r.variant_id,
+      weight_grams: r.weight_grams,
+      length_mm: r.length_mm,
+      width_mm: r.width_mm,
+      height_mm: r.height_mm,
+      shippable_state: r.shippable_state ?? undefined,
+      source: r.source ?? "UNSET",
+    }
+    const gate = canPublishForCarrier(candidate)
+    if (gate.ok) continue
+    entries.push({
+      variant_id: r.variant_id,
+      shippable_state: deriveShippableState(candidate),
+      missing: gate.missing,
+      source: r.source ?? "UNSET",
+      has_measurements_row,
+      reason: gate.reason ?? null,
+    })
+  }
+
+  return {
+    total_offered: rows.length,
+    blocked: entries.length,
+    without_measurements_row,
+    // Truncation is applied to the listing only; the counts above describe the
+    // whole catalogue, so a paged worklist cannot read as a shorter backlog.
+    entries: opts.limit && opts.limit > 0 ? entries.slice(0, opts.limit) : entries,
+  }
 }
 
 /**

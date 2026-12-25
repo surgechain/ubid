@@ -11,11 +11,15 @@ import {
   assertMockNotInProduction, bootstrapCarriers, mockCarrierAllowed, MockCarrierRefused,
 } from "../bootstrap"
 import { clearCarriers, listCarriers, CarrierNotConnected } from "../../../lib/ubid-shipping/carrier/base"
+import { toParcel } from "../../../lib/ubid-shipping/shippability"
 
-const PARCEL = {
-  weight_grams: 900, length_mm: 330, width_mm: 220, height_mm: 130,
-  chargeable_weight_grams: 2697,
-}
+// Built through toParcel so it carries the F-30 measurement attestation. A
+// hand-written literal is refused on purpose: it would be a weight nobody
+// measured, which is the whole thing the gate exists to stop.
+const PARCEL = toParcel({
+  variant_id: "var_rate", weight_grams: 900, length_mm: 330, width_mm: 220,
+  height_mm: 130, source: "SELLER", shippable_state: "SHIPPABLE",
+})
 const ORIGIN = {
   seller_id: "sel_a", contact_name: "Juan", contact_phone: "09171234567",
   country_code: "ph", region: "NCR", province: "Metro Manila",

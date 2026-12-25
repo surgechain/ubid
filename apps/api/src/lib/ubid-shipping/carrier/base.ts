@@ -12,6 +12,7 @@
  * because a stray JT_ constant in shared code is exactly what a review misses.
  */
 
+import { assertMeasuredParcel } from "../measured-parcel"
 import type {
   Booking, Destination, Parcel, PickupOrigin, Quote, TrackingEvent,
 } from "../types"
@@ -123,11 +124,51 @@ export function clearCarriers(): void {
   REGISTRY.clear()
 }
 
+/**
+ * F-30 · The measurement gate, at the only door that leads to a carrier.
+ *
+ * 🔑 Every route to a carrier — the fulfillment provider's `calculatePrice`,
+ * `bookShipment`, `quoteShipment`, serviceability verification — resolves its
+ * carrier through `getCarrier`. Putting the check in any one of those callers
+ * leaves the other three open, and `calculatePrice` in particular takes its
+ * parcel straight off a caller-supplied context object. So the facade wraps
+ * `rate` and `book`, the two methods that commit uBid to a price or a waybill,
+ * and refuses a parcel that has not been through the F-30 gate.
+ *
+ * Everything else delegates untouched: this adds a precondition, it does not
+ * change what a connected carrier does.
+ */
+export function gateUnmeasuredParcels(c: UbidCarrier): UbidCarrier {
+  const gated: UbidCarrier = {
+    get id() { return c.id },
+    get capabilities() { return c.capabilities },
+    isConnected: () => c.isConnected(),
+    serviceability: (origin, destination) => c.serviceability(origin, destination),
+    // `async` is load-bearing: both methods are declared to return a promise,
+    // and a synchronous throw from one of them escapes a caller's `.catch()`.
+    rate: async (req) => {
+      assertMeasuredParcel(c.id, req.parcel)
+      return c.rate(req)
+    },
+    book: async (req) => {
+      // The seller is known at booking, so the attestation's owner is checked
+      // too: seller A's measurements must never price seller B's parcel.
+      assertMeasuredParcel(c.id, req.parcel, req.seller_id)
+      return c.book(req)
+    },
+    cancel: (awb) => c.cancel(awb),
+    label: (awb) => c.label(awb),
+  }
+  if (c.findBooking) gated.findBooking = (key) => c.findBooking!(key)
+  if (c.parseWebhook) gated.parseWebhook = (headers, body) => c.parseWebhook!(headers, body)
+  return gated
+}
+
 export function getCarrier(id: string): UbidCarrier {
   const c = REGISTRY.get(id)
   if (!c) throw new CarrierNotConnected(id, "not registered")
   if (!c.isConnected()) throw new CarrierNotConnected(id, "no credentials configured")
-  return c
+  return gateUnmeasuredParcels(c)
 }
 
 export function listCarriers(): string[] {

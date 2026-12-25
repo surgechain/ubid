@@ -94,15 +94,33 @@ const PARCEL = toParcel({
   height_mm: 130, source: "SELLER", shippable_state: "SHIPPABLE",
 })
 
-const fulfillmentData = (seller_id: string, order_id: string, over: Record<string, unknown> = {}) => ({
-  ubid_seller_id: seller_id,
-  ubid_order_id: order_id,
-  ubid_destination: DEST,
+// The seller, the order and the destination are NOT carried on `data`: that is
+// the buyer's checkout selection, so trusting it would let a caller book on
+// another seller's verified origin. They come from the order instead.
+const fulfillmentData = (_seller_id: string, _order_id: string, over: Record<string, unknown> = {}) => ({
   ubid_parcel: PARCEL,
   ubid_quoted_amount_minor: 14500,
   service_code: "STD",
   currency_code: "php",
   ...over,
+})
+
+/** The order the provider derives everything authoritative from. */
+const orderFor = (seller_id: string, order_id: string) => ({
+  id: order_id,
+  seller_id,
+  currency_code: "php",
+  shipping_address: {
+    first_name: "Maria",
+    last_name: "Santos",
+    phone: "+639181234567",
+    address_1: DEST.street_address,
+    city: DEST.city_municipality,
+    province: DEST.province,
+    postal_code: DEST.postal_code,
+    country_code: "ph",
+    metadata: { region: DEST.region, barangay: DEST.barangay },
+  },
 })
 
 const shipmentsFor = async (seller_id: string) =>
@@ -148,7 +166,9 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
 
     await expect(
-      svc.createFulfillment(fulfillmentData("sel_none", "order_1"), [], {}, {})
+      svc.createFulfillment(
+      fulfillmentData("sel_none", "order_1"), [], orderFor("sel_none", "order_1"), {}
+    )
     ).rejects.toThrow(InvalidOrigin)
 
     // The gate runs before anything is written. A DRAFT row here would be a
@@ -163,7 +183,9 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     expect(addr.serviceability).toBe("UNKNOWN")
 
     await expect(
-      svc.createFulfillment(fulfillmentData("sel_unverified", "order_2"), [], {}, {})
+      svc.createFulfillment(
+      fulfillmentData("sel_unverified", "order_2"), [], orderFor("sel_unverified", "order_2"), {}
+    )
     ).rejects.toThrow(OriginNotServiceable)
     expect(await shipmentsFor("sel_unverified")).toHaveLength(0)
   })
@@ -179,7 +201,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
       fulfillmentData("sel_liar", "order_3", {
         origin_serviceability: "SERVICEABLE",
         ubid_origin_serviceability: "SERVICEABLE",
-      }), [], {}, {}
+      }), [], orderFor("sel_liar", "order_3"), {}
     )).rejects.toThrow(OriginNotServiceable)
     expect(await shipmentsFor("sel_liar")).toHaveLength(0)
   })
@@ -190,7 +212,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     await verifiedAddressFor("sel_ok")
 
     const res = await svc.createFulfillment(
-      fulfillmentData("sel_ok", "order_4"), [], {}, {}
+      fulfillmentData("sel_ok", "order_4"), [], orderFor("sel_ok", "order_4"), {}
     ) as { data: Record<string, unknown>; labels: Array<{ tracking_number: string }> }
 
     expect(res.data.awb).toMatch(/^MOCKPH/)
@@ -211,10 +233,10 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     await verifiedAddressFor("sel_retry")
 
     const first = await svc.createFulfillment(
-      fulfillmentData("sel_retry", "order_5"), [], {}, {}
+      fulfillmentData("sel_retry", "order_5"), [], orderFor("sel_retry", "order_5"), {}
     ) as { data: Record<string, unknown> }
     const second = await svc.createFulfillment(
-      fulfillmentData("sel_retry", "order_5"), [], {}, {}
+      fulfillmentData("sel_retry", "order_5"), [], orderFor("sel_retry", "order_5"), {}
     ) as { data: Record<string, unknown> }
 
     expect(second.data.awb).toBe(first.data.awb)
@@ -229,10 +251,10 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     await verifiedAddressFor("sel_two")
 
     const a = await svc.createFulfillment(
-      fulfillmentData("sel_two", "order_6a"), [], {}, {}
+      fulfillmentData("sel_two", "order_6a"), [], orderFor("sel_two", "order_6a"), {}
     ) as { data: Record<string, unknown> }
     const b = await svc.createFulfillment(
-      fulfillmentData("sel_two", "order_6b"), [], {}, {}
+      fulfillmentData("sel_two", "order_6b"), [], orderFor("sel_two", "order_6b"), {}
     ) as { data: Record<string, unknown> }
 
     expect(b.data.awb).not.toBe(a.data.awb)
@@ -247,7 +269,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     await verifiedAddressFor("sel_orphan")
 
     const res = await svc.createFulfillment(
-      fulfillmentData("sel_orphan", "order_7"), [], {}, {}
+      fulfillmentData("sel_orphan", "order_7"), [], orderFor("sel_orphan", "order_7"), {}
     ) as { data: Record<string, unknown> }
 
     expect(res.data.awb).toBe("MOCKPHORPHAN1")
@@ -271,7 +293,9 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
   it("refuses when it cannot reach a database — a booking with no durable row is the orphan case", async () => {
     bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(null, { carrier: "mock_ph" })
-    await expect(svc.createFulfillment(fulfillmentData("sel_nodb", "order_9"), [], {}, {}))
+    await expect(svc.createFulfillment(
+      fulfillmentData("sel_nodb", "order_9"), [], orderFor("sel_nodb", "order_9"), {}
+    ))
       .rejects.toThrow(FulfillmentContextMissing)
   })
 })
@@ -291,7 +315,9 @@ describe("the destination comes from the order when the caller does not supply o
 
     const { ubid_destination: _dest, ...noDest } = fulfillmentData("sel_addr", "order_14")
     const res = await svc.createFulfillment(
-      noDest, [], { id: "order_14", shipping_address: ORDER_ADDRESS }, {}
+      noDest, [],
+      { id: "order_14", seller_id: "sel_addr", currency_code: "php", shipping_address: ORDER_ADDRESS },
+      {}
     ) as { data: Record<string, unknown> }
 
     expect(res.data.awb).toMatch(/^MOCKPH/)
@@ -339,14 +365,18 @@ describe("the destination comes from the order when the caller does not supply o
 describe("⛔ registration is not enablement — the gates hold on the wired path", () => {
   it("an unconfigured provider refuses to create a fulfillment before touching a database", async () => {
     const svc = new UbidCarrierFulfillmentService(container, {})
-    await expect(svc.createFulfillment(fulfillmentData("sel_x", "order_10"), [], {}, {}))
+    await expect(svc.createFulfillment(
+      fulfillmentData("sel_x", "order_10"), [], orderFor("sel_x", "order_10"), {}
+    ))
       .rejects.toThrow(CarrierNotConnected)
   })
 
   it("a named but uncredentialed carrier refuses, and writes nothing", async () => {
     // Production's shape today. The provider is registered; no adapter exists.
     const svc = new UbidCarrierFulfillmentService(container, { carrier: "jt_ph" })
-    await expect(svc.createFulfillment(fulfillmentData("sel_y", "order_11"), [], {}, {}))
+    await expect(svc.createFulfillment(
+      fulfillmentData("sel_y", "order_11"), [], orderFor("sel_y", "order_11"), {}
+    ))
       .rejects.toThrow(CarrierNotConnected)
     expect(await shipmentsFor("sel_y")).toHaveLength(0)
   })
@@ -354,7 +384,9 @@ describe("⛔ registration is not enablement — the gates hold on the wired pat
   it("a production bootstrap leaves the provider with nothing to book through", async () => {
     bootstrapCarriers({ NODE_ENV: "production", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
-    await expect(svc.createFulfillment(fulfillmentData("sel_z", "order_12"), [], {}, {}))
+    await expect(svc.createFulfillment(
+      fulfillmentData("sel_z", "order_12"), [], orderFor("sel_z", "order_12"), {}
+    ))
       .rejects.toThrow(CarrierNotConnected)
     expect(await shipmentsFor("sel_z")).toHaveLength(0)
   })
@@ -407,7 +439,9 @@ describe("🔑 serviceability verification — the only way an address becomes S
         WHERE id = $1`, [addr.id]
     )
 
-    await expect(svc.createFulfillment(fulfillmentData("sel_v4", "order_13"), [], {}, {}))
+    await expect(svc.createFulfillment(
+      fulfillmentData("sel_v4", "order_13"), [], orderFor("sel_v4", "order_13"), {}
+    ))
       .rejects.toThrow(OriginNotServiceable)
     expect(await shipmentsFor("sel_v4")).toHaveLength(0)
   })

@@ -1,5 +1,6 @@
 export * from "./types"
 export * from "./units"
+export * from "./measured-parcel"
 export * from "./shippability"
 export * from "./origin"
 export * from "./quote"
