@@ -11,28 +11,19 @@ export const getSellerOwnedProductIds = async (
 ): Promise<string[]> => {
   const query = scope.resolve(ContainerRegistrationKeys.QUERY)
 
-  // `created_by` records whoever authored the change, and for a product created
-  // through the vendor surface that is the MEMBER, not the seller. Matching the
-  // seller id alone makes every product authored by a member unowned: all 50
-  // products in this catalogue carry a `mem_` author, so a seller-only filter
-  // locks sellers out of their own products entirely.
-  const { data: members } = await query.graph({
-    entity: "seller_member",
-    fields: ["member_id"],
-    filters: { seller_id: sellerId },
-  })
-
-  const authors = [
-    sellerId,
-    ...members.map(({ member_id }) => member_id).filter((id): id is string => !!id),
-  ]
-
+  // Ownership is the STORE, never the person. `POST /vendor/products` stamps
+  // created_by with the seller id, so matching the seller is correct; an
+  // earlier attempt to also count the seller's members was wrong twice over —
+  // it misread the seed script's member-id authorship as the normal flow, and
+  // because one member may belong to several stores, it would have let a
+  // member joining a second store carry write access to the first store's
+  // products. The seeded rows are repaired by migration instead.
   const { data: actions } = await query.graph({
     entity: "product_change_action",
     fields: ["product_id"],
     filters: {
       action: ProductChangeActionType.PRODUCT_ADD,
-      product_change: { created_by: authors },
+      product_change: { created_by: sellerId },
     },
   })
 
