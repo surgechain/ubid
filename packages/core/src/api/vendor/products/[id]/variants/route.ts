@@ -6,7 +6,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { HttpTypes, ProductChangeDTO } from "@mercurjs/types"
 
 import { productEditUpdateVariantsWorkflow } from "../../../../../workflows/product-edit/workflows/product-edit-update-variants"
-import { ensureSellerOwnsProduct } from "../../helpers"
+import { ensureSellerAuthoredProduct } from "../../helpers"
 import { VendorAddProductVariantType } from "../../validators"
 
 export const GET = async (
@@ -41,7 +41,9 @@ export const POST = async (
 
   const variant = req.validatedBody
 
-  await ensureSellerOwnsProduct(req.scope, sellerId, [productId])
+  // AUTHORSHIP, not eligibility: a variant added here appears on the shared
+  // master product for every seller allowlisted against it.
+  await ensureSellerAuthoredProduct(req.scope, sellerId, [productId])
 
   const { result } = await productEditUpdateVariantsWorkflow(req.scope).run({
     input: {

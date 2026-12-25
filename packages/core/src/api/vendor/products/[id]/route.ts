@@ -15,7 +15,7 @@ import {
   enrichProductAttributes,
   wrapProductVariantsWithOffers,
 } from "../../../utils"
-import { ensureSellerOwnsProduct } from "../helpers"
+import { ensureSellerAuthoredProduct } from "../helpers"
 import { VendorUpdateProductType } from "../validators"
 
 export const GET = async (
@@ -70,7 +70,10 @@ export const POST = async (
 
   const { additional_data, ...update } = req.validatedBody
 
-  await ensureSellerOwnsProduct(req.scope, sellerId, [req.params.id])
+  // AUTHORSHIP, not eligibility: this edits the shared master product record
+  // (title, handle, status, category), so being allowlisted to sell it is not
+  // enough. With the review queue off the staged UPDATE applies immediately.
+  await ensureSellerAuthoredProduct(req.scope, sellerId, [req.params.id])
 
   const { result } = await productEditUpdateProductWorkflow(req.scope).run({
     input: {
@@ -99,7 +102,10 @@ export const DELETE = async (
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
   const sellerId = req.seller_context!.seller_id
 
-  await ensureSellerOwnsProduct(req.scope, sellerId, [req.params.id])
+  // AUTHORSHIP, not eligibility: on a `draft` product this auto-confirms into
+  // an immediate hard delete with no operator review, which would take the
+  // product away from every other allowlisted seller at once.
+  await ensureSellerAuthoredProduct(req.scope, sellerId, [req.params.id])
 
   const { result } = await productEditDeleteProductWorkflow(req.scope).run({
     input: {

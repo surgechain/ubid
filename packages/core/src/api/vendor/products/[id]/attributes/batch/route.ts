@@ -6,7 +6,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ProductAttributeBatchInput, ProductChangeDTO } from "@mercurjs/types"
 
 import { productEditUpdateAttributesWorkflow } from "../../../../../../workflows/product-edit/workflows/product-edit-update-attributes"
-import { ensureSellerOwnsProduct } from "../../../helpers"
+import { ensureSellerAuthoredProduct } from "../../../helpers"
 
 export const POST = async (
   req: AuthenticatedMedusaRequest<ProductAttributeBatchInput>,
@@ -18,7 +18,9 @@ export const POST = async (
 
   const { add, remove, update } = req.validatedBody
 
-  await ensureSellerOwnsProduct(req.scope, sellerId, [productId])
+  // AUTHORSHIP, not eligibility: attribute add/update/remove rewrites the
+  // shared master product's attributes for every allowlisted seller.
+  await ensureSellerAuthoredProduct(req.scope, sellerId, [productId])
 
   const { result } = await productEditUpdateAttributesWorkflow(req.scope).run({
     input: { product_id: productId, created_by: sellerId, add, remove, update },

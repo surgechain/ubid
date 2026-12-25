@@ -45,8 +45,18 @@ export const POST = async (
           ...c,
           inventory_item_id: id,
         })) ?? [],
+      // `id` is dropped, never forwarded. The inventory module resolves the
+      // level from (inventory_item_id, location_id) and then does
+      // `{ id, ...update }` — the caller's id wins, so a forwarded id selects
+      // another seller's level row by primary key and reparents it to this
+      // caller's item and location, with no seller scope anywhere in that
+      // write. Today the partial unique index on
+      // (inventory_item_id, location_id) makes the reparent collide, but that
+      // is a storage constraint, not authorization. The validator still
+      // accepts `id` so existing clients that echo a level back are not
+      // rejected; it is simply ignored.
       update:
-        req.validatedBody.update?.map((u) => ({
+        req.validatedBody.update?.map(({ id: _ignoredLevelId, ...u }) => ({
           ...u,
           inventory_item_id: id,
         })) ?? [],

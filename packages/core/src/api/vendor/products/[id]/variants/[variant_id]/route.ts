@@ -9,7 +9,7 @@ import {
 import { HttpTypes, ProductChangeDTO } from "@mercurjs/types"
 
 import { productEditUpdateVariantsWorkflow } from "../../../../../../workflows/product-edit/workflows/product-edit-update-variants"
-import { ensureSellerOwnsProductVariant } from "../../../helpers"
+import { ensureSellerAuthoredProductVariant } from "../../../helpers"
 import { VendorUpdateProductVariantType } from "../../../validators"
 
 export const GET = async (
@@ -47,7 +47,14 @@ export const POST = async (
 
   const update = req.validatedBody
 
-  await ensureSellerOwnsProductVariant(req.scope, sellerId, productId, variantId)
+  // AUTHORSHIP, not eligibility: rewriting a variant rewrites it for every
+  // seller allowlisted against this master product.
+  await ensureSellerAuthoredProductVariant(
+    req.scope,
+    sellerId,
+    productId,
+    variantId
+  )
 
   const { result } = await productEditUpdateVariantsWorkflow(req.scope).run({
     input: {
@@ -83,7 +90,14 @@ export const DELETE = async (
   const productId = req.params.id
   const variantId = req.params.variant_id
 
-  await ensureSellerOwnsProductVariant(req.scope, sellerId, productId, variantId)
+  // AUTHORSHIP, not eligibility: removing a variant removes it from the shared
+  // master product, taking it away from every other allowlisted seller.
+  await ensureSellerAuthoredProductVariant(
+    req.scope,
+    sellerId,
+    productId,
+    variantId
+  )
 
   const { result } = await productEditUpdateVariantsWorkflow(req.scope).run({
     input: {
