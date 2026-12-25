@@ -223,7 +223,13 @@ export const substantiateDiscount = async (
   const was = reference.amount_minor
   // Rounded down: overstating a discount by a rounding step is the error that
   // matters to a buyer, and to a regulator.
-  const discount_pct = Math.floor(((was - current_minor) / was) * 100)
+  //
+  // Multiply BEFORE dividing. `((was - now) / was) * 100` divides first, so the
+  // quotient is a binary float that lands a hair under an exact percentage —
+  // 29 arrives as 28.999999999999996 — and the floor then takes a whole point
+  // off. Scaling the integer numerator first keeps the value exact for every
+  // amount below 2^53/100, so the floor only ever removes a real fraction.
+  const discount_pct = Math.floor(((was - current_minor) * 100) / was)
   // A cut too small to round to one percent is not a sale. Serving it as
   // "was ₱2,000, −0%" puts a strikethrough on the screen that claims nothing,
   // which is the same lie in a smaller font.

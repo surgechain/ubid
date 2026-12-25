@@ -1,10 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { Logger, MedusaContainer } from "@medusajs/framework/types"
 
-import {
-  expiredButActiveLists,
-  sweepExpiredPriceLists,
-} from "../lib/ubid-merchandising"
+import { sweepExpiredPriceLists } from "../lib/ubid-merchandising"
 
 /**
  * Close a promotion's window structurally (ADR-013 §9.1, closing D-2).
@@ -23,30 +20,32 @@ export default async function ubidMerchandisingSweep(container: MedusaContainer)
   const logger = container.resolve<Logger>(ContainerRegistrationKeys.LOGGER)
   const knex = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 
-  const stale = await expiredButActiveLists(knex)
-  if (stale.length) {
+  // One statement detects and demotes, so what this worker saw and what it
+  // swept are the same snapshot. A second worker running the same cron sees
+  // nothing left to do rather than a list this one has already handled.
+  const { swept, expired, undemoted } = await sweepExpiredPriceLists(knex)
+
+  if (expired.length) {
     logger.info(
-      `[ubid-merchandising] ${stale.length} price list(s) past their window still carry status='active': ` +
-        stale.map((s) => `${s.id} (ended ${s.ends_at.toISOString()})`).join(", ")
+      `[ubid-merchandising] ${expired.length} price list(s) past their window still carried status='active': ` +
+        expired.map((s) => `${s.id} (ended ${s.ends_at.toISOString()})`).join(", ")
     )
   }
-
-  const { swept } = await sweepExpiredPriceLists(knex)
   if (swept.length) {
     logger.info(
       `[ubid-merchandising] demoted ${swept.length} expired price list(s) to draft`
     )
   }
 
-  // The detector and the sweeper carry the same predicate in two places. A
-  // list the detector saw and the sweeper left alone means they have drifted
-  // apart, which is a defect in this module rather than a stale list.
-  const unswept = stale.filter((s) => !swept.includes(s.id))
-  if (unswept.length) {
+  // A list this statement saw as expired and left active anyway. The detection
+  // and the demotion share one predicate and one instant, so a concurrent
+  // worker cannot produce this — only a genuine defect in the statement can,
+  // which is what makes the error worth logging.
+  if (undemoted.length) {
     logger.error(
-      `[ubid-merchandising] ${unswept.length} expired price list(s) were detected but NOT demoted: ` +
-        `${unswept.map((s) => s.id).join(", ")}. The window filter still protects buyers on reads that ` +
-        `go through ubid-merchandising, but expiredButActiveLists and sweepExpiredPriceLists disagree.`
+      `[ubid-merchandising] ${undemoted.length} expired price list(s) were detected but NOT demoted: ` +
+        `${undemoted.map((s) => s.id).join(", ")}. The window filter still protects buyers on reads that ` +
+        `go through ubid-merchandising, but the sweep's detection and demotion halves disagree.`
     )
   }
 }

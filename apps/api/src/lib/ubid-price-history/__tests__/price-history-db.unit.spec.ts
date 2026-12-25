@@ -269,6 +269,35 @@ describe("a discount claim must be backed, or refused", () => {
     expect((await substantiateDiscount(knex, "price_d2", 66700, since())).discount_pct).toBe(33)
   })
 
+  it("🔑 rounds DOWN rather than to nearest — 66.67% is 66, never 67", async () => {
+    // The 33.3% case above cannot tell floor from round: both yield 33. This
+    // one can. Rounding to nearest here would advertise a 67% cut the seller
+    // never made, which is the direction a regulator cares about.
+    await insertPrice("price_d6", 3000)
+    await client.query(`UPDATE price SET amount = 1000 WHERE id = 'price_d6'`)
+    expect((await substantiateDiscount(knex, "price_d6", 100000, since())).discount_pct).toBe(66)
+  })
+
+  it("🔑 does not shed a whole point to float drift on an EXACT percentage", async () => {
+    // ₱1000 → ₱710 is exactly 29%. Dividing before multiplying computes
+    // 28.999999999999996, and the floor then served 28 — honest, but wrong by a
+    // point, and wrong in ~400 of 20k sampled amount pairs. Integer-first
+    // arithmetic is exact, so an exact percentage survives the floor intact.
+    await insertPrice("price_d7", 1000)
+    await client.query(`UPDATE price SET amount = 710 WHERE id = 'price_d7'`)
+    expect((await substantiateDiscount(knex, "price_d7", 71000, since())).discount_pct).toBe(29)
+  })
+
+  it("🔑 stays exact at a second drifting pair, and still floors a true fraction", async () => {
+    // ₱100 → ₱43 is exactly 57% (float: 56.99999999999999 → 56). The same
+    // history also pins the floor: against ₱100 a ₱43.50 price is 56.5%, and
+    // must present as 56.
+    await insertPrice("price_d8", 100)
+    await client.query(`UPDATE price SET amount = 43 WHERE id = 'price_d8'`)
+    expect((await substantiateDiscount(knex, "price_d8", 4300, since())).discount_pct).toBe(57)
+    expect((await substantiateDiscount(knex, "price_d8", 4350, since())).discount_pct).toBe(56)
+  })
+
   it("REFUSES when nothing was recorded in the window", async () => {
     await insertPrice("price_d3", 1000)
     await expect(

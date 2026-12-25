@@ -3,6 +3,11 @@ import type { Logger } from "@medusajs/framework/types"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
 import { displayPriceFor, effectivePriceFor } from "../../../../lib/ubid-merchandising"
+import {
+  MAX_OFFERS,
+  visibleOfferIdsByIds,
+  visibleOfferIdsForProduct,
+} from "../../../../lib/ubid-merchandising/visible-offers"
 
 /**
  * GET /store/ubid/prices — the public price of an offer, and what may honestly
@@ -21,6 +26,11 @@ import { displayPriceFor, effectivePriceFor } from "../../../../lib/ubid-merchan
  *
  * `server_now` is returned so a countdown runs on uBid's clock rather than the
  * device's — the two-clocks mistake the shipping lane already paid for.
+ *
+ * A `product_id` fan-out is paged: at most `MAX_OFFERS` offers per response,
+ * with `truncated` and a `next_cursor` to pass back as `after`. A silent cap
+ * would under-report a popular product's offers as confidently as a complete
+ * answer, which is the one thing a price surface may not do.
  */
 
 type SqlRunner = {
@@ -29,8 +39,6 @@ type SqlRunner = {
     binds?: Record<string, unknown>
   ) => Promise<{ rows: Array<Record<string, unknown>> }>
 }
-
-const MAX_OFFERS = 50
 
 const offerIdsFrom = (value: unknown): string[] => {
   const given = Array.isArray(value) ? value : [value]
@@ -44,59 +52,6 @@ const offerIdsFrom = (value: unknown): string[] => {
 
 const stringParam = (value: unknown): string =>
   typeof value === "string" ? value.trim() : ""
-
-/**
- * Mirrors `resolveVisibleSellerIds` (packages/core/src/api/utils/sellers.ts) in
- * SQL. A product's offers are fanned out here rather than through the store
- * offers route, so the same visibility rule has to be restated — a closed or
- * unapproved seller's price must not reach a public surface through this door
- * when it cannot reach it through that one.
- */
-const visibleOfferIdsForProduct = async (
-  knex: SqlRunner,
-  product_id: string
-): Promise<string[]> => {
-  const { rows } = await knex.raw(
-    `SELECT o.id
-       FROM offer o
-       JOIN seller s ON s.id = o.seller_id AND s.deleted_at IS NULL
-                    AND s.status = 'open'
-                    AND (s.closed_from IS NULL OR s.closed_from > now())
-                    AND (s.closed_to   IS NULL OR s.closed_to   < now())
-      WHERE o.deleted_at IS NULL AND o.product_id = :p
-      ORDER BY o.id ASC
-      LIMIT :limit`,
-    { p: product_id, limit: MAX_OFFERS }
-  )
-  return rows.map((r) => String(r.id))
-}
-
-/**
- * The same predicate as `visibleOfferIdsForProduct`, applied to ids the caller
- * supplied directly. Kept as one SQL shape so the two doors cannot drift: a
- * rule enforced on one entry point and not the other is not a rule.
- */
-const visibleOfferIdsByIds = async (
-  knex: SqlRunner,
-  offer_ids: string[]
-): Promise<string[]> => {
-  if (!offer_ids.length) {
-    return []
-  }
-  const { rows } = await knex.raw(
-    `SELECT o.id
-       FROM offer o
-       JOIN seller s ON s.id = o.seller_id AND s.deleted_at IS NULL
-                    AND s.status = 'open'
-                    AND (s.closed_from IS NULL OR s.closed_from > now())
-                    AND (s.closed_to   IS NULL OR s.closed_to   < now())
-      WHERE o.deleted_at IS NULL AND o.id = ANY(:ids)
-      ORDER BY o.id ASC
-      LIMIT :limit`,
-    { ids: offer_ids, limit: MAX_OFFERS }
-  )
-  return rows.map((r) => String(r.id))
-}
 
 interface PublicPrice {
   offer_id: string
@@ -140,13 +95,24 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     })
   }
 
-  // 🔑 Both doors must apply the same visibility rule. The product_id fan-out
+  // 🔑 Both doors apply the same visibility rule. The product_id fan-out
   // filtered on seller status while offer_id did not, so a suspended or
   // vacation-closed seller's price — and any of the 98 soft-deleted offers that
   // still carry live price rows — could be read straight out by id.
-  const offerIds = productId
-    ? await visibleOfferIdsForProduct(knex, productId)
-    : await visibleOfferIdsByIds(knex, requestedOfferIds)
+  //
+  // 🔑 The product fan-out was also capped at 50 with no indication, and a live
+  // product already carries 48 offers. The page boundary is stated now instead:
+  // `next_cursor` is the id to resume from, and its presence is the caller's
+  // proof the list is partial. The offer_id door needs no cursor — more than
+  // MAX_OFFERS ids is a 400 above, so it cannot silently drop one.
+  const page = productId
+    ? await visibleOfferIdsForProduct(knex, productId, stringParam(req.query.after))
+    : {
+        ids: await visibleOfferIdsByIds(knex, requestedOfferIds),
+        has_more: false,
+        next_cursor: null,
+      }
+  const offerIds = page.ids
 
   const prices: PublicPrice[] = []
   const unpriced: string[] = []
@@ -169,15 +135,17 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         : null,
     }
 
-    const display = await displayPriceFor(knex, offer_id, currency)
+    // The effective price is handed in rather than resolved a second time:
+    // the pair below then describes exactly the amount this entry quotes.
+    const display = await displayPriceFor(knex, offer_id, currency, { effective })
     if (display?.unsubstantiated_reason) {
       logger.debug(
         `[ubid-merchandising] no substantiated "was" for ${offer_id} (${currency}): ${display.unsubstantiated_reason}`
       )
     }
-    // The two reads are separate round trips, so a window can close between
-    // them. Pairing a "was" with a price we are no longer quoting would make
-    // the percentage wrong, so the strikethrough is dropped instead.
+    // `display` is now computed FROM `effective`, so the amounts agree by
+    // construction; the equality is kept as a cheap guard in case a future
+    // caller stops threading the price through and the race returns.
     // 🔑 A strikethrough requires an actual promotion. `substantiateDiscount`
     // now draws the reference from the LOWEST observed price above the current
     // one, so a raise-then-drop spike can no longer become a "was"; gating on
@@ -201,5 +169,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     server_now: new Date().toISOString(),
     prices,
     unpriced,
+    truncated: page.has_more,
+    next_cursor: page.has_more ? offerIds[offerIds.length - 1] : null,
   })
 }

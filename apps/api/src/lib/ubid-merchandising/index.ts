@@ -130,14 +130,29 @@ export interface DisplayPrice {
  * the strikethrough attached ONLY when C-12 history supports it. When it does
  * not, the price is returned alone with the reason recorded, rather than the
  * claim being softened into something vaguer but still unfounded.
+ *
+ * 🔑 `opts.effective` lets a caller that has ALREADY resolved the effective
+ * price hand it in. The route needs `price_list_id` and so resolved the price
+ * itself, then called this, which resolved it a second time at its own `now`:
+ * two reads of the same thing, pairing the list and end time from the first
+ * with the "was" and percentage from the second. A window closing between them
+ * mislabelled the pair. Passing the price through makes the two consistent by
+ * construction and removes two queries per offer. `opts.at` does the same for a
+ * caller asking about a past instant, and anchors the reference window to it.
  */
 export const displayPriceFor = async (
   knex: any,
   offer_id: string,
   currency_code: string,
-  opts: { window_days?: number } = {}
+  opts: {
+    window_days?: number
+    at?: Date | string
+    effective?: EffectivePrice
+  } = {}
 ): Promise<DisplayPrice | null> => {
-  const effective = await effectivePriceFor(knex, offer_id, currency_code)
+  const when = opts.at ? new Date(opts.at) : new Date()
+  const effective =
+    opts.effective ?? (await effectivePriceFor(knex, offer_id, currency_code, when))
   if (!effective) return null
 
   const out: DisplayPrice = {
@@ -163,7 +178,7 @@ export const displayPriceFor = async (
   }
 
   const since = new Date(
-    Date.now() - (opts.window_days ?? REFERENCE_WINDOW_DAYS) * 86400000
+    when.getTime() - (opts.window_days ?? REFERENCE_WINDOW_DAYS) * 86400000
   )
   try {
     const s = await substantiateDiscount(knex, priceRows[0].id, effective.amount_minor, since)
@@ -201,21 +216,76 @@ export const expiredButActiveLists = async (
   return rows.map((r: any) => ({ id: r.id, title: r.title, ends_at: new Date(r.ends_at) }))
 }
 
+export interface ExpiredList {
+  id: string
+  title: string
+  ends_at: Date
+}
+
+export interface SweepResult {
+  /** Ids demoted by this call. */
+  swept: string[]
+  /** Every expired-and-active list this call saw, at the instant it swept. */
+  expired: ExpiredList[]
+  /**
+   * Seen as expired and left active anyway. Empty unless the two halves of the
+   * statement below genuinely disagree — which is the only thing worth an
+   * alarm.
+   */
+  undemoted: ExpiredList[]
+}
+
 /**
- * Close the window structurally.
+ * Close the window structurally — detection and demotion in ONE statement.
  *
  * Mirrors the entitlement sweeper the proposals lane already runs. Deliberately
  * only touches lists whose `ends_at` has genuinely passed — by definition those
  * should price nothing, so demoting them can only remove an offer nobody was
  * entitled to any more.
+ *
+ * 🔑 Detecting and sweeping used to be two calls, and Medusa v2 schedules a
+ * cron on EVERY worker. Worker B would detect what worker A had just demoted,
+ * find its own sweep empty, and log a "detected but NOT demoted" error for a
+ * race that harmed nothing — training operators to ignore the one signal that
+ * exists to catch real predicate drift.
+ *
+ * The fix is structural rather than a wider tolerance. The predicate is written
+ * once, in the `expired` CTE, and the UPDATE drives off that CTE rather than
+ * restating it, so the two halves cannot drift apart. `now()` is the statement's
+ * single instant, so the sets cannot straddle an `ends_at` boundary. And
+ * `FOR UPDATE` makes a concurrent worker block on the locked rows and re-check
+ * the predicate against the committed version: once A has demoted a list,
+ * B's `expired` no longer contains it. B reports nothing instead of an error.
  */
-export const sweepExpiredPriceLists = async (knex: any): Promise<{ swept: string[] }> => {
+export const sweepExpiredPriceLists = async (knex: any): Promise<SweepResult> => {
   const { rows } = await knex.raw(
-    `UPDATE price_list
-        SET status = 'draft', updated_at = now()
-      WHERE deleted_at IS NULL AND status = 'active'
-        AND ends_at IS NOT NULL AND ends_at <= now()
-      RETURNING id`
+    `WITH expired AS (
+        SELECT id, title, ends_at FROM price_list
+         WHERE deleted_at IS NULL AND status = 'active'
+           AND ends_at IS NOT NULL AND ends_at <= now()
+         ORDER BY ends_at ASC
+         FOR UPDATE
+     ), demoted AS (
+        UPDATE price_list pl
+           SET status = 'draft', updated_at = now()
+          FROM expired e
+         WHERE pl.id = e.id
+        RETURNING pl.id
+     )
+     SELECT e.id, e.title, e.ends_at, (d.id IS NOT NULL) AS demoted
+       FROM expired e
+       LEFT JOIN demoted d ON d.id = e.id
+      ORDER BY e.ends_at ASC`
   )
-  return { swept: rows.map((r: any) => r.id) }
+  const seen: Array<{ list: ExpiredList; demoted: boolean }> = (
+    rows as Array<{ id: string; title: string; ends_at: string | Date; demoted: boolean }>
+  ).map((r) => ({
+    list: { id: String(r.id), title: r.title, ends_at: new Date(r.ends_at) },
+    demoted: r.demoted === true,
+  }))
+  return {
+    swept: seen.filter((s) => s.demoted).map((s) => s.list.id),
+    expired: seen.map((s) => s.list),
+    undemoted: seen.filter((s) => !s.demoted).map((s) => s.list),
+  }
 }

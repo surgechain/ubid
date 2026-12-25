@@ -318,6 +318,53 @@ describe("display price — a strikethrough only when history backs it", () => {
     expect(d!.discount_pct).toBe(60)
   })
 
+  it("🔑 prices the effective price it was HANDED, not one it re-reads", async () => {
+    // The route resolves the effective price itself (it needs price_list_id),
+    // then asked for a display price, which resolved it again at its own `now`.
+    // Two reads of one thing: the list and end time came from the first, the
+    // "was" and percentage from the second. Handing the price in makes them one
+    // read. Proven by handing in a price the second read could not produce —
+    // the promo list is expired, so a re-read would answer BASE 2000.
+    const base = await addPrice("offer_thread", 2000)
+    await client.query(`UPDATE price SET amount = 1800 WHERE id = $1`, [base])
+    await addList("plist_thread", {
+      starts: new Date(Date.now() - 7200000).toISOString(),
+      ends: new Date(Date.now() - 3600000).toISOString(),
+    })
+    await addPrice("offer_thread", 900, { list: "plist_thread" })
+
+    const past = new Date(Date.now() - 5400000)
+    const effective = await effectivePriceFor(knex, "offer_thread", "php", past)
+    expect(effective!.source).toBe("PROMOTION")
+
+    const d = await displayPriceFor(knex, "offer_thread", "php", { effective })
+    expect(d!.source).toBe("PROMOTION")
+    expect(d!.now_minor).toBe(90000)
+    // Substantiated against the price handed in (900), not a re-read (1800).
+    expect(d!.was_minor).toBe(180000)
+    expect(d!.discount_pct).toBe(50)
+
+    // Without it, the same call re-reads and answers for today instead.
+    const reread = await displayPriceFor(knex, "offer_thread", "php")
+    expect(reread!.source).toBe("BASE")
+    expect(reread!.now_minor).toBe(180000)
+  })
+
+  it("answers for a past instant when given `at`", async () => {
+    await addPrice("offer_at", 2000)
+    await addList("plist_at", {
+      starts: new Date(Date.now() - 10800000).toISOString(),
+      ends: new Date(Date.now() - 3600000).toISOString(),
+    })
+    await addPrice("offer_at", 1000, { list: "plist_at" })
+    expect((await displayPriceFor(knex, "offer_at", "php"))!.source).toBe("BASE")
+    const then = await displayPriceFor(knex, "offer_at", "php", {
+      at: new Date(Date.now() - 7200000),
+    })
+    expect(then!.source).toBe("PROMOTION")
+    expect(then!.now_minor).toBe(100000)
+  })
+
   it("carries the deal's end time so a countdown is not invented", async () => {
     await addPrice("offer_l", 2000)
     const ends = new Date(Date.now() + 3600000)
@@ -352,9 +399,70 @@ describe("the expired-but-active defect", () => {
 
   it("is idempotent, and the detector agrees afterwards", async () => {
     await addList("plist_w", { ends: new Date(Date.now() - 3600000).toISOString() })
-    await sweepExpiredPriceLists(knex)
-    expect((await sweepExpiredPriceLists(knex)).swept).toEqual([])
+    const first = await sweepExpiredPriceLists(knex)
+    expect(first.swept).toEqual(["plist_w"])
+    const second = await sweepExpiredPriceLists(knex)
+    // A second pass must find nothing left to see, not merely nothing left to
+    // demote: "swept is empty" alone would also pass if it had re-demoted.
+    expect(second.swept).toEqual([])
+    expect(second.expired).toEqual([])
+    expect(second.undemoted).toEqual([])
     expect(await expiredButActiveLists(knex)).toEqual([])
+  })
+
+  it("🔑 reports what it saw and what it swept as ONE set", async () => {
+    // The job logs its health from this. If detection and demotion could
+    // disagree, `undemoted` is where that shows up — and nothing else may put
+    // an entry there.
+    await addList("plist_s1", { ends: new Date(Date.now() - 7200000).toISOString() })
+    await addList("plist_s2", { ends: new Date(Date.now() - 3600000).toISOString() })
+    await addList("plist_s3", { ends: new Date(Date.now() + 3600000).toISOString() })
+    const r = await sweepExpiredPriceLists(knex)
+    expect(r.swept).toEqual(["plist_s1", "plist_s2"])
+    expect(r.expired.map((e) => e.id)).toEqual(["plist_s1", "plist_s2"])
+    expect(r.undemoted).toEqual([])
+    expect(r.expired[0].ends_at instanceof Date).toBe(true)
+  })
+
+  it("🔑 two concurrent workers cannot make each other look defective", async () => {
+    // Medusa v2 schedules a cron on EVERY worker. The sweep used to detect and
+    // demote in two statements, so worker B detected the list A had just
+    // demoted, found its own sweep empty, and logged a "detected but NOT
+    // demoted" defect for a race that harmed nothing. Detection and demotion
+    // are one statement now: B sees nothing rather than a false alarm.
+    await addList("plist_race", { ends: new Date(Date.now() - 3600000).toISOString() })
+
+    const other = conn(DB)
+    await other.connect()
+    const otherKnex = {
+      raw: async (sql: string, binds: Record<string, unknown> = {}) => {
+        const names: string[] = []
+        const text = sql.replace(/(?<!:):(\w+)/g, (_m, name) => {
+          names.push(name)
+          return `$${names.length}`
+        })
+        const res = await other.query(text, names.map((n) => binds[n]))
+        return { rows: res.rows }
+      },
+    }
+
+    try {
+      const [a, b] = await Promise.all([
+        sweepExpiredPriceLists(knex),
+        sweepExpiredPriceLists(otherKnex),
+      ])
+      // Exactly one worker demotes it; the loser sees an empty window.
+      expect(a.swept.length + b.swept.length).toBe(1)
+      // 🔑 The assertion that matters: neither worker reports a defect.
+      expect(a.undemoted).toEqual([])
+      expect(b.undemoted).toEqual([])
+      const loser = a.swept.length ? b : a
+      expect(loser.expired).toEqual([])
+      const { rows } = await knex.raw(`SELECT status FROM price_list WHERE id = 'plist_race'`)
+      expect(rows[0].status).toBe("draft")
+    } finally {
+      await other.end()
+    }
   })
 
   it("sweeping does not change what a buyer pays — the window already did", async () => {
