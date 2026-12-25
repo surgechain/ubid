@@ -71,6 +71,33 @@ const visibleOfferIdsForProduct = async (
   return rows.map((r) => String(r.id))
 }
 
+/**
+ * The same predicate as `visibleOfferIdsForProduct`, applied to ids the caller
+ * supplied directly. Kept as one SQL shape so the two doors cannot drift: a
+ * rule enforced on one entry point and not the other is not a rule.
+ */
+const visibleOfferIdsByIds = async (
+  knex: SqlRunner,
+  offer_ids: string[]
+): Promise<string[]> => {
+  if (!offer_ids.length) {
+    return []
+  }
+  const { rows } = await knex.raw(
+    `SELECT o.id
+       FROM offer o
+       JOIN seller s ON s.id = o.seller_id AND s.deleted_at IS NULL
+                    AND s.status = 'open'
+                    AND (s.closed_from IS NULL OR s.closed_from > now())
+                    AND (s.closed_to   IS NULL OR s.closed_to   < now())
+      WHERE o.deleted_at IS NULL AND o.id = ANY(:ids)
+      ORDER BY o.id ASC
+      LIMIT :limit`,
+    { ids: offer_ids, limit: MAX_OFFERS }
+  )
+  return rows.map((r) => String(r.id))
+}
+
 interface PublicPrice {
   offer_id: string
   currency_code: string
@@ -113,9 +140,13 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     })
   }
 
+  // 🔑 Both doors must apply the same visibility rule. The product_id fan-out
+  // filtered on seller status while offer_id did not, so a suspended or
+  // vacation-closed seller's price — and any of the 98 soft-deleted offers that
+  // still carry live price rows — could be read straight out by id.
   const offerIds = productId
     ? await visibleOfferIdsForProduct(knex, productId)
-    : requestedOfferIds
+    : await visibleOfferIdsByIds(knex, requestedOfferIds)
 
   const prices: PublicPrice[] = []
   const unpriced: string[] = []
@@ -147,7 +178,14 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     // The two reads are separate round trips, so a window can close between
     // them. Pairing a "was" with a price we are no longer quoting would make
     // the percentage wrong, so the strikethrough is dropped instead.
+    // 🔑 A strikethrough requires an actual promotion. `substantiateDiscount`
+    // takes the highest price in the window with no duration requirement, so on
+    // a BASE price a seller could list at 2000, raise to 9000, drop back to
+    // 2000 and have this surface advertise "was 9000, -77%" with no deal in
+    // existence. Gating on PROMOTION means the "was" is only ever shown
+    // alongside a price list that is actually discounting something.
     if (
+      effective.source === "PROMOTION" &&
       display?.was_minor !== undefined &&
       display.discount_pct !== undefined &&
       display.now_minor === effective.amount_minor
