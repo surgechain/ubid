@@ -10,6 +10,7 @@ import { DeliveryPreview } from "@/components/ubid/DeliveryPreview/DeliveryPrevi
 import { FlashDealsPreview } from "@/components/ubid/FlashDealsPreview/FlashDealsPreview"
 import { DealsEndingSoonShelf } from "@/components/ubid-scarcity/DealsEndingSoonShelf/DealsEndingSoonShelf"
 import { WheelTeaser } from "@/components/ubid-rewards/WheelTeaser/WheelTeaser"
+import { DemoWheelBand } from "@/components/ubid-demo/DemoWheel/DemoWheelBand"
 import { HeroCarousel, type HeroSlide } from "@/components/ubid/HeroCarousel/HeroCarousel"
 import { NewOnUbid } from "@/components/ubid/NewOnUbid/NewOnUbid"
 import { PromoMosaic } from "@/components/ubid/PromoMosaic/PromoMosaic"
@@ -160,6 +161,13 @@ export default async function Home({
       <Suspense fallback={null}>
         <WheelTeaser />
       </Suspense>
+
+      {/*
+        The anonymous demo preview. Renders only when
+        UBID_WELCOME_WHEEL_DEMO_PREVIEW is exactly "true"; pays nothing, records
+        nothing, and says so on screen.
+      */}
+      <DemoWheelBand />
 
       {/* 4 */}
       <FlashDealsPreview />

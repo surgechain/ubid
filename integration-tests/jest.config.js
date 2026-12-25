@@ -55,5 +55,8 @@ if (process.env.TEST_TYPE === "integration:http") {
     "**/packages/core/src/**/__tests__/**/*.unit.spec.[jt]s",
     // uBid's own libraries live in apps/api rather than the workspace packages.
     "**/apps/api/src/**/__tests__/**/*.unit.spec.[jt]s",
+    // Storefront-only logic that must be provable without a browser, such as
+    // the demo wheel's draw.
+    "**/apps/storefront/src/**/__tests__/**/*.unit.spec.[jt]s",
   ]
 }
