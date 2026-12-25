@@ -108,6 +108,65 @@ module.exports = withMercur({
       },
     },
     {
+      // F-18 · Notification providers.
+      //
+      // Declaring the module at all is the first half of the fix: without this
+      // entry `defineConfig` injects `local` on channel `{feed}` and nothing
+      // else, which is what the live `notification_provider` table has held
+      // since the database was created. `local` stays on `feed` so the admin
+      // bell keeps reading the channel it already reads.
+      //
+      // The `email` channel is registered only when it can actually deliver.
+      // With no credentials there is NO provider for `email`, so the module
+      // raises NOT_FOUND and records a `failure` row — a loud refusal instead
+      // of the framework default's silent success. The decision is mirrored,
+      // and tested, in src/modules/ubid-notification/bootstrap.ts.
+      resolve: '@medusajs/medusa/notification',
+      options: {
+        providers: [
+          {
+            resolve: '@medusajs/medusa/notification-local',
+            id: 'local',
+            options: {
+              name: 'Local Notification Provider',
+              channels: ['feed'],
+            },
+          },
+          ...(process.env.UBID_ENABLE_EMAIL_NOTIFICATIONS === 'true' &&
+          process.env.SENDGRID_API_KEY &&
+          process.env.SENDGRID_FROM
+            ? [
+                {
+                  resolve: '@medusajs/medusa/notification-sendgrid',
+                  id: 'sendgrid',
+                  options: {
+                    channels: ['email'],
+                    api_key: process.env.SENDGRID_API_KEY,
+                    from: process.env.SENDGRID_FROM,
+                  },
+                },
+              ]
+            : // Development only, and never alongside real credentials: the
+              // local provider logs and reports success, so it may not stand in
+              // for email anywhere a real buyer could be reading. Two
+              // independent gates, matching assertEmailNotFaked().
+              process.env.UBID_ENABLE_LOCAL_EMAIL === 'true' &&
+                process.env.NODE_ENV !== 'production'
+              ? [
+                  {
+                    resolve: '@medusajs/medusa/notification-local',
+                    id: 'local-email',
+                    options: {
+                      name: 'Local Email (development only)',
+                      channels: ['email'],
+                    },
+                  },
+                ]
+              : []),
+        ],
+      },
+    },
+    {
       resolve: '@medusajs/medusa/file',
       options: {
         providers: [
