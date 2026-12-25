@@ -105,3 +105,14 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 
 ## Systemic (2026-12-25)
 - 🛑 **Nothing reconciles hand-run `ops/migrations/` SQL against the live schema.** Two migrations were committed-and-depended-upon but never applied in a single session (shipping seller-scope; Wanted). Unit specs cannot catch it: they build their own scratch database and apply the migrations themselves, so they test the schema the code expects, never the one that exists. Both now applied; a guard is being built. `2026-12-25-ubid-ph-vat.sql` remains deliberately withheld.
+
+## Tax governance review (2026-12-25) — DO NOT APPLY THE TAX MIGRATIONS YET
+- 🛑 **Applying `2026-12-25-ubid-ph-vat.sql` + `-tax-governance.sql` would take the PH storefront down at cart creation.** A live Philippines region exists, cart creation auto-fills `country_code` and runs `updateTaxLinesWorkflow`; the hook throws `TaxPolicyUnruled`, which is NOT a `MedusaError`, so the buyer gets `500 "An unknown error occurred."` The whole country is down until a policy is ACTIVE. Fix before applying: make the refusal a `MedusaError` (NOT_ALLOWED → 400 with a legible message).
+- 🛑 **A third tax-line writer is unguarded**: `updateOrderTaxLinesWorkflow` has its own `setTaxLineContext` and nothing registers on it. A seller adding an item to a PH order invoices ₱0.00 VAT silently. The existing handler destructures `{cart}`, so reusing it there would fail OPEN.
+- The DDL "no drifted rate" claim is false in three ways: `UPDATE tax_rate SET is_default=false`, moving the rate to another region, and `UPDATE tax_region SET metadata='{}'` — which un-manages the region and neuters the trigger entirely.
+- No test imports the tax hook file: deleting its two registration lines, or changing `{cart}` to `{order}`, still passes 66/66.
+- Representability is surveyed on `unit_price x quantity`, but upstream taxes `subtotal - discount_subtotal` and uses `item.is_tax_inclusive`. Every percentage promo on a non-round price passes the survey and then throws in `allocation.ts` AFTER payment.
+
+## Engagement / gamification (2026-12-25)
+- Philippine consumer and promotion rules for prize wheels and contest-style rewards have NOT been researched. Required before any wheel is shown to a real buyer.
+- Owner decisions still open, not blocking the build: coupon budget per month, reward sizes, and whether referral pays store credit or coupons.
