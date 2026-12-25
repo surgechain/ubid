@@ -24,7 +24,10 @@ import {
   clearCarriers, getCarrier, registerCarrier, CarrierNotConnected,
 } from "../carrier/base"
 import { MockPhCarrier, MOCK_STATUS_MAP } from "../carrier/mock-ph"
-import { asFallbackQuote, NoQuoteAvailable, quoteMultiSeller, quoteShipment } from "../quote"
+import {
+  asFallbackQuote, NoQuoteAvailable, quoteMultiSeller, quoteShipment,
+  sellerShipmentFromLines, ShipmentItemsUnresolved, shipmentItemsForFulfillment,
+} from "../quote"
 
 const ORIGIN = {
   seller_id: "sel_a",
@@ -405,5 +408,117 @@ describe("multi-seller cart — one seller's failure is contained", () => {
       { seller_id: "sel_b", carrier_id: "mock_ph", req: { origin: { ...ORIGIN, seller_id: "sel_b" }, destination: DEST, parcel: heavy, currency_code: "php" } },
     ])
     expect(results[1].quotes![0].amount_minor).toBeGreaterThan(results[0].quotes![0].amount_minor)
+  })
+})
+
+/**
+ * ⚠️ NEW — NOT RUN. Added alongside the parcel-rebuild change; the supervisor
+ * runs the suites.
+ *
+ * F-30 · What a caller may still say about a parcel: which variants, and how
+ * many. The weight is no longer among them — both carrier-facing methods read
+ * it from the seller's own measurement rows — so these helpers are the whole
+ * remaining caller-facing surface, and they are pure.
+ */
+describe("the shipment's contents are identified, never assumed", () => {
+  const line = (over: Record<string, unknown> = {}) =>
+    ({ variant_id: "var_shoe", quantity: 1, offer: { seller_id: "sel_a" }, ...over })
+
+  it("derives the seller from the cart's own lines", () => {
+    expect(sellerShipmentFromLines([line()])).toEqual({
+      seller_id: "sel_a", items: [{ variant_id: "var_shoe", quantity: 1 }],
+    })
+  })
+
+  it("reads the seller off a flat seller_id as well as off the offer", () => {
+    expect(sellerShipmentFromLines([
+      { variant_id: "var_shoe", quantity: 2, seller_id: "sel_b" },
+    ]).seller_id).toBe("sel_b")
+  })
+
+  it("⛔ refuses a line nobody can attribute, rather than dropping it", () => {
+    // A dropped line is a box missing an item, and a box missing an item
+    // prices low — which is the failure this whole lane is written around.
+    expect(() => sellerShipmentFromLines([line({ offer: null })]))
+      .toThrow(ShipmentItemsUnresolved)
+    expect(() => sellerShipmentFromLines([line({ offer: null })]))
+      .toThrow(/the seller that offers var_shoe/)
+  })
+
+  it("⛔ refuses one shipment spanning two sellers", () => {
+    expect(() => sellerShipmentFromLines([
+      line(), line({ variant_id: "var_bag", offer: { seller_id: "sel_b" } }),
+    ])).toThrow(/one seller for this shipment/)
+  })
+
+  it("a named seller NARROWS a multi-seller cart — it never claims a line", () => {
+    const narrowed = sellerShipmentFromLines(
+      [line(), line({ variant_id: "var_bag", offer: { seller_id: "sel_b" } })],
+      { seller_id: "sel_b" }
+    )
+    expect(narrowed).toEqual({
+      seller_id: "sel_b", items: [{ variant_id: "var_bag", quantity: 1 }],
+    })
+    // 🔑 And naming a seller with nothing in the cart selects nothing, rather
+    // than reading somebody else's measurements for their box.
+    expect(() => sellerShipmentFromLines([line()], { seller_id: "sel_c" }))
+      .toThrow(/any item in this cart belonging to seller sel_c/)
+  })
+
+  it("an empty cart is a refusal, not an empty box", () => {
+    expect(() => sellerShipmentFromLines([])).toThrow(ShipmentItemsUnresolved)
+    expect(() => sellerShipmentFromLines(undefined)).toThrow(ShipmentItemsUnresolved)
+  })
+
+  it("reads Medusa's BigNumber-ish quantities", () => {
+    expect(sellerShipmentFromLines([line({ quantity: "3" })]).items[0].quantity).toBe(3)
+    expect(sellerShipmentFromLines([line({ quantity: { value: 2 } })]).items[0].quantity).toBe(2)
+  })
+
+  it("⛔ refuses a quantity that is not a whole positive count", () => {
+    // NaN used to run the repeat loop zero times, silently omitting the item;
+    // Infinity and 1e9 used to ask for an unbounded allocation.
+    for (const quantity of [NaN, Infinity, 0, -1, 1.5, 1e9, null, "many"]) {
+      expect(() => sellerShipmentFromLines([line({ quantity })]))
+        .toThrow(ShipmentItemsUnresolved)
+    }
+  })
+
+  it("joins a fulfillment's line items to the order's variants", () => {
+    expect(shipmentItemsForFulfillment(
+      [{ line_item_id: "li_1", quantity: 2 }],
+      [{ id: "li_1", variant_id: "var_shoe" }]
+    )).toEqual([{ variant_id: "var_shoe", quantity: 2 }])
+  })
+
+  it("ships only what THIS fulfillment names, not the whole order", () => {
+    expect(shipmentItemsForFulfillment(
+      [{ line_item_id: "li_1", quantity: 1 }],
+      [{ id: "li_1", variant_id: "var_shoe" }, { id: "li_2", variant_id: "var_bag" }]
+    )).toEqual([{ variant_id: "var_shoe", quantity: 1 }])
+  })
+
+  it("one line reserved across two inventory items is one set of goods", () => {
+    // Medusa emits a row per reserved inventory item. Summing them would put a
+    // second pair of shoes in a box that holds one.
+    expect(shipmentItemsForFulfillment(
+      [
+        { line_item_id: "li_1", quantity: 1 },
+        { line_item_id: "li_1", quantity: 1 },
+      ],
+      [{ id: "li_1", variant_id: "var_shoe" }]
+    )).toEqual([{ variant_id: "var_shoe", quantity: 1 }])
+  })
+
+  it("⛔ refuses when the order does not carry the line the fulfillment names", () => {
+    expect(() => shipmentItemsForFulfillment(
+      [{ line_item_id: "li_missing", quantity: 1 }],
+      [{ id: "li_1", variant_id: "var_shoe" }]
+    )).toThrow(/the variant of line item li_missing/)
+  })
+
+  it("⛔ an empty fulfillment is a refusal — there is no parcel to build", () => {
+    expect(() => shipmentItemsForFulfillment([], [{ id: "li_1", variant_id: "var_shoe" }]))
+      .toThrow(/the items this fulfillment ships/)
   })
 })

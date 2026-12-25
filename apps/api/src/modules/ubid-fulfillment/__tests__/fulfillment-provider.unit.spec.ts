@@ -6,20 +6,36 @@
  *   2. there is NO path by which production reaches the mock carrier.
  */
 
-import { UbidCarrierFulfillmentService } from "../services/ubid-carrier-fulfillment"
+import {
+  FulfillmentContextMissing, UbidCarrierFulfillmentService,
+} from "../services/ubid-carrier-fulfillment"
 import {
   assertMockNotInProduction, bootstrapCarriers, mockCarrierAllowed, MockCarrierRefused,
 } from "../bootstrap"
 import { clearCarriers, listCarriers, CarrierNotConnected } from "../../../lib/ubid-shipping/carrier/base"
-import { toParcel } from "../../../lib/ubid-shipping/shippability"
+import { ShipmentItemsUnresolved } from "../../../lib/ubid-shipping/quote"
 
-// Built through toParcel so it carries the F-30 measurement attestation. A
-// hand-written literal is refused on purpose: it would be a weight nobody
-// measured, which is the whole thing the gate exists to stop.
-const PARCEL = toParcel({
-  variant_id: "var_rate", weight_grams: 900, length_mm: 330, width_mm: 220,
-  height_mm: 130, source: "SELLER", shippable_state: "SHIPPABLE",
-})
+/**
+ * The cart lines a rate is built FROM. Identifiers only — the parcel itself is
+ * read from the seller's measurement rows inside `calculatePrice`, which is why
+ * the priced-successfully control lives in the database-backed suite
+ * (`lib/ubid-shipping/__tests__/carrier-parcel-rebuild-db.unit.spec.ts`) and
+ * not here: there is no longer any way to hand this method a parcel.
+ */
+const CART_ITEMS = [
+  { variant_id: "var_rate", quantity: 1, offer: { seller_id: "sel_a" } },
+]
+
+/**
+ * A parcel as a caller could actually present one: JSON, from a JSONB column or
+ * a request body. The F-30 attestation is a module-private Symbol, so no JSON
+ * ever carries it — which is exactly why this object is ignored rather than
+ * trusted.
+ */
+const JSON_PARCEL = JSON.parse(JSON.stringify({
+  weight_grams: 100, length_mm: 100, width_mm: 100, height_mm: 100,
+  chargeable_weight_grams: 100,
+}))
 const ORIGIN = {
   seller_id: "sel_a", contact_name: "Juan", contact_phone: "09171234567",
   country_code: "ph", region: "NCR", province: "Metro Manila",
@@ -66,7 +82,7 @@ describe("the provider fails closed when no carrier is configured", () => {
 
   it("refuses to price", async () => {
     await expect(svc.calculatePrice({}, {}, {
-      ubid_origin: ORIGIN, ubid_destination: DEST, ubid_parcel: PARCEL, currency_code: "php",
+      ubid_origin: ORIGIN, ubid_destination: DEST, items: CART_ITEMS, currency_code: "php",
     })).rejects.toThrow(CarrierNotConnected)
   })
 
@@ -94,7 +110,7 @@ describe("a configured provider whose carrier is not registered still refuses", 
   })
 })
 
-describe("a rate needs a measured parcel — no defaults", () => {
+describe("a rate needs a measured parcel — and the caller cannot supply one", () => {
   it("refuses to price without origin, destination and parcel", async () => {
     bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(null, { carrier: "mock_ph" })
@@ -102,13 +118,50 @@ describe("a rate needs a measured parcel — no defaults", () => {
       .rejects.toThrow(/measured parcel/)
   })
 
-  it("prices on the chargeable weight when everything is supplied", async () => {
+  it("⛔ a parcel on the context is NOT a parcel — rating still needs the cart's items", async () => {
+    // Production delivers this context as JSON, so a parcel here can never
+    // carry the F-30 attestation. It is ignored rather than trusted: with the
+    // items absent there is nothing to read measurements for, and the supplied
+    // weight does not stand in for them.
     bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(null, { carrier: "mock_ph" })
-    const res = await svc.calculatePrice({ service_code: "STD" }, {}, {
-      ubid_origin: ORIGIN, ubid_destination: DEST, ubid_parcel: PARCEL, currency_code: "php",
-    })
-    expect(res.calculated_amount).toBe(8500 + 2 * 3000)
+    await expect(svc.calculatePrice({ service_code: "STD" }, {}, {
+      ubid_origin: ORIGIN, ubid_destination: DEST, ubid_parcel: JSON_PARCEL,
+      currency_code: "php",
+    })).rejects.toThrow(ShipmentItemsUnresolved)
+  })
+
+  it("refuses to price without a database to read the measurements from", async () => {
+    // The measurements are the price. No connection, no rate — a guessed box
+    // here would be the zero-peso defect with a different cause.
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const svc = new UbidCarrierFulfillmentService(null, { carrier: "mock_ph" })
+    await expect(svc.calculatePrice({ service_code: "STD" }, {}, {
+      ubid_origin: ORIGIN, ubid_destination: DEST, items: CART_ITEMS, currency_code: "php",
+    })).rejects.toThrow(FulfillmentContextMissing)
+  })
+
+  it("refuses a cart line nobody can attribute to a seller", async () => {
+    // Which seller's measurements would be read? Dropping the line instead
+    // would price a box with one of its contents missing.
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const svc = new UbidCarrierFulfillmentService(null, { carrier: "mock_ph" })
+    await expect(svc.calculatePrice({ service_code: "STD" }, {}, {
+      ubid_origin: ORIGIN, ubid_destination: DEST,
+      items: [{ variant_id: "var_rate", quantity: 1 }], currency_code: "php",
+    })).rejects.toThrow(/the seller that offers var_rate/)
+  })
+
+  it("refuses one shipment holding two sellers' lines", async () => {
+    bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
+    const svc = new UbidCarrierFulfillmentService(null, { carrier: "mock_ph" })
+    await expect(svc.calculatePrice({ service_code: "STD" }, {}, {
+      ubid_origin: ORIGIN, ubid_destination: DEST, currency_code: "php",
+      items: [
+        { variant_id: "var_rate", quantity: 1, offer: { seller_id: "sel_a" } },
+        { variant_id: "var_other", quantity: 1, offer: { seller_id: "sel_b" } },
+      ],
+    })).rejects.toThrow(/one seller for this shipment/)
   })
 })
 

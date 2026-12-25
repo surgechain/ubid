@@ -28,9 +28,15 @@ import {
   CarrierNotConnected, getCarrier, listCarriers, NotServiceable,
 } from "../../../lib/ubid-shipping/carrier/base"
 import { validateDestination } from "../../../lib/ubid-shipping/origin"
+import {
+  parcelForSellerShipment, sellerShipmentFromLines, ShipmentItemsUnresolved,
+  shipmentItemsForFulfillment,
+  type FulfillmentLineRef, type OrderLineRef, type ShipmentItem,
+  type ShipmentLineRef,
+} from "../../../lib/ubid-shipping/quote"
 import { originForBooking } from "../../../lib/ubid-shipping/repo"
 import type {
-  Destination, Parcel, PickupOrigin, SqlRunner,
+  Destination, PickupOrigin, SqlRunner,
 } from "../../../lib/ubid-shipping/types"
 
 type ProviderOptions = {
@@ -43,20 +49,21 @@ type ResolvableContainer = { resolve: (key: string) => unknown }
 /**
  * What a booking needs that Medusa does not already hold in its own shape.
  *
- * Carried on the fulfillment's `data`, the same convention `calculatePrice`
- * already uses for rating context. Note what is NOT here: the origin and its
- * serviceability, nor the seller, order or destination. Those are read from
- * the database or the order, because a caller able to supply `SERVICEABLE`
- * would walk straight past the F-31 gate, and a caller able to supply a seller
- * id could book on somebody else's verified origin.
+ * Carried on the fulfillment's `data`. Note what is NOT here: the origin and
+ * its serviceability, the seller, the order, the destination — and, since the
+ * F-30 gate was made real, the PARCEL. Those are read from the database or the
+ * order, because a caller able to supply `SERVICEABLE` would walk straight past
+ * the F-31 gate, a caller able to supply a seller id could book on somebody
+ * else's verified origin, and a caller able to supply a parcel could understate
+ * the weight — which is a quote the carrier will not honour and a difference
+ * somebody eats at pickup.
  */
 type BookingData = {
-  // Deliberately absent: the seller, the order and the destination. All three
-  // are derived from the ORDER, because `data` originates in the buyer's
-  // checkout selection. The origin and its serviceability are absent for the
-  // same reason, stated above.
+  // Deliberately absent: the seller, the order, the destination and the parcel.
+  // All four are derived from the ORDER or from the seller's own rows, because
+  // `data` originates in the buyer's checkout selection. The origin and its
+  // serviceability are absent for the same reason, stated above.
   ubid_pickup_address_id?: string | null
-  ubid_parcel?: Parcel
   ubid_quoted_amount_minor?: number | null
   ubid_quote_is_fallback?: boolean
   service_code?: string
@@ -225,34 +232,65 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     }
   }
 
+  /**
+   * Rate the parcel.
+   *
+   * 🔑🔑 The parcel is REBUILT from the seller's own measurement rows, from the
+   * cart's items, every time. It is not read from `context`, and a parcel that
+   * arrives there is ignored.
+   *
+   * That is not tidiness. Medusa delivers this context as JSON — it comes off
+   * `/store/shipping-options/:id/calculate` — and the F-30 attestation is a
+   * module-private Symbol, which no JSON ever carries. So a context parcel
+   * could never be rated anyway (the gate in `carrier.rate` refuses it), and
+   * trusting one would mean trusting a weight a buyer's request chose. Reading
+   * the measurements here instead is what makes carrier-rated pricing possible
+   * for a correctly measured variant AND impossible for anything else.
+   */
   async calculatePrice(
     optionData: Record<string, unknown>,
     data: Record<string, unknown>,
     context: Record<string, unknown>
   ) {
+    // Fail closed first: F-34 refuses an unconnected carrier before a
+    // connection is resolved or a measurement row is read.
     const carrier = this.carrier()
     const ctx = context as {
       ubid_origin?: PickupOrigin
       ubid_destination?: Destination
-      ubid_parcel?: {
-        weight_grams: number; length_mm: number; width_mm: number
-        height_mm: number; chargeable_weight_grams: number
-      }
+      /** The cart's own lines. Identifiers, never measurements. */
+      items?: ShipmentLineRef[] | null
+      /** Narrows a multi-seller cart. It cannot make a line a seller's. */
+      ubid_seller_id?: string | null
+      seller_id?: string | null
       currency_code?: string
     }
 
-    if (!ctx.ubid_origin || !ctx.ubid_destination || !ctx.ubid_parcel) {
-      // Refusing beats guessing: a default parcel here would produce a price
-      // for a shipment whose weight nobody supplied.
+    if (!ctx.ubid_origin || !ctx.ubid_destination) {
+      // Refusing beats guessing: a default origin or destination here would
+      // produce a price for a route nobody named, and the measured parcel this
+      // rate is built on cannot be assembled without them either.
       throw new Error(
-        "ubid-carrier: cannot rate without an origin, a destination and a measured parcel"
+        "ubid-carrier: cannot rate without an origin and a destination; the " +
+          "measured parcel itself is read from the seller's stored measurements"
       )
     }
+
+    // Who and what — from the cart. How heavy — from the database, below.
+    const shipment = sellerShipmentFromLines(ctx.items, {
+      seller_id: ctx.ubid_seller_id ?? ctx.seller_id,
+    })
+
+    const knex = this.connection()
+    const parcel = await parcelForSellerShipment(knex, {
+      seller_id: shipment.seller_id,
+      items: shipment.items,
+    })
 
     const quotes = await carrier.rate({
       origin: ctx.ubid_origin,
       destination: ctx.ubid_destination,
-      parcel: ctx.ubid_parcel,
+      parcel,
       currency_code: ctx.currency_code ?? "php",
     })
 
@@ -282,7 +320,7 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
    */
   async createFulfillment(
     data: Record<string, unknown>,
-    _items: unknown[],
+    items: unknown[],
     order: unknown,
     fulfillment: Record<string, unknown>
   ) {
@@ -296,6 +334,7 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
       currency_code?: string
       seller_id?: string
       shipping_address?: OrderAddress | null
+      items?: OrderLineRef[] | null
     }
     // 🔑🔑 `data` is the shipping method's data, which originates in the
     // BUYER's checkout selection — it is caller-chosen, not trusted input.
@@ -319,6 +358,21 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     // a weight nobody verified produces a shipment the carrier will not honour.
     const derived = destinationFromOrderAddress(ord.shipping_address)
 
+    // 🔑 WHICH variants this parcel contains, joined from the fulfillment's own
+    // items and the order's lines. Not the weight — that is read from the
+    // seller's measurement rows below, once the origin gate has run.
+    let shipmentItems: ShipmentItem[] | null = null
+    const itemProblems: string[] = []
+    try {
+      shipmentItems = shipmentItemsForFulfillment(
+        items as FulfillmentLineRef[] | null | undefined,
+        ord.items
+      )
+    } catch (e) {
+      if (!(e instanceof ShipmentItemsUnresolved)) throw e
+      itemProblems.push(...e.missing)
+    }
+
     const missing: string[] = []
     if (!seller_id) missing.push("a seller")
     if (!order_id) missing.push("an order")
@@ -327,7 +381,13 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     if (!derived.destination) {
       missing.push(derived.missing.length > 0 ? derived.missing.join(", ") : "a destination")
     }
-    if (!ctx.ubid_parcel) missing.push("a measured parcel")
+    if (!shipmentItems) {
+      // Named as the parcel, because that is what cannot be built: the weight
+      // is no longer something a caller can hand over in its place.
+      missing.push(
+        `the items a measured parcel is built from (${itemProblems.join(", ")})`
+      )
+    }
     if (!currency_code) missing.push("a currency")
     if (missing.length > 0) throw new FulfillmentContextMissing(missing)
 
@@ -337,6 +397,18 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     // address, never from the request. This is what makes assertOriginUsable a
     // gate rather than a formality.
     const origin = await originForBooking(knex, seller_id!, ctx.ubid_pickup_address_id)
+
+    // 🔑🔑 The parcel, rebuilt from THIS seller's own measurements. `data`
+    // reaches here as JSON out of a JSONB column, so a parcel on it could never
+    // carry the F-30 attestation and could never be rated or booked — and
+    // trusting its numbers would mean booking a weight the buyer's checkout
+    // selection chose. An unmeasured variant refuses here, before a waybill is
+    // bought, and nothing falls back to `product_variant` or to the unsourced
+    // seed weights on `product`.
+    const parcel = await parcelForSellerShipment(knex, {
+      seller_id: seller_id!,
+      items: shipmentItems!,
+    })
 
     const { shipment_id, booking, recovered } = await bookShipment(knex, {
       order_id: order_id!,
@@ -348,16 +420,22 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
       origin_serviceability: origin.serviceability,
       origin_reason: origin.reason,
       destination: derived.destination!,
-      parcel: ctx.ubid_parcel!,
+      parcel,
       currency_code: currency_code!,
       quoted_amount_minor: ctx.ubid_quoted_amount_minor ?? null,
       quote_is_fallback: ctx.ubid_quote_is_fallback ?? false,
       pickup_address_id: origin.pickup_address_id,
     })
 
+    // Anything the caller sent under `ubid_parcel` is dropped rather than
+    // echoed back onto the fulfillment: it played no part in this booking, and
+    // a stored parcel that did not price the shipment is a number support would
+    // later read as the one the carrier agreed to.
+    const { ubid_parcel: _ignored, ...echoed } = data as Record<string, unknown>
+
     return {
       data: {
-        ...data,
+        ...echoed,
         ubid_shipment_id: shipment_id,
         carrier: booking.carrier,
         awb: booking.awb,
