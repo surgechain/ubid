@@ -13,6 +13,11 @@ export type ShipmentState =
 export type Serviceability = "UNKNOWN" | "SERVICEABLE" | "NOT_SERVICEABLE" | "RESTRICTED"
 
 export interface VariantShipping {
+  /**
+   * The measurement's owner. Two sellers ship the same variant in different
+   * boxes, so the parcel a carrier rates is per-seller, not per-variant.
+   */
+  seller_id: string
   variant_id: string
   weight_grams: number | null
   length_mm: number | null

@@ -47,15 +47,21 @@ gate. This file is that control.
 
 ## 0.1 Evidence base for every status in this document
 
-All probes run 2026-09-04 against the live uBid machine `155.117.40.122`, repo `~/mercur`,
-branch `ubid/storefront-v1`, HEAD `2d8bc003`, working tree clean.
+⚠️ **"Live" in this document means "present in the development database on the build
+machine", never "in production with real buyers".** uBid is being built out; it has not
+launched. Owner ruling 2026-12-25: **treat every figure called "live" as dev/test data.**
+Orders, customers and addresses below are seed and probe traffic, not trade.
+
+All probes run 2026-09-04 against the uBid build machine `155.117.40.122`, repo `~/mercur`,
+branch `ubid/storefront-v1`, HEAD `2d8bc003`, working tree clean. Re-probed 2026-12-25
+where corrected below.
 
 | Probe | Result |
 |---|---|
 | Catalogue (live rows) | 50 products · 250 variants · 1,107 offers · 23 sellers |
 | Soft-deleted residue | 107 product rows / 307 variant rows total — 57 products and 57 variants are soft-deleted import residue |
 | Department coverage | **50 of 50 live products roll up to `Fashion`. The other 12 departments contain zero live products.** |
-| Orders / customers | 111 orders · 214 customers (test traffic) |
+| Orders / customers | ~~111 orders · 214 customers~~ → **62 live orders · 174 live customers** (corrected 2026-12-25 — the earlier figures counted soft-deleted rows, the same `deleted_at` error this very section corrects for products). All test traffic. |
 | Payment providers | `pp_system_default` **only** — Medusa's manual provider |
 | Payout accounts | 0 · payouts 0 |
 | Notification providers | `local` only · notifications sent: 0 |
@@ -610,10 +616,17 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ---
 
-### F-30 · No product is shippable — zero weight, zero dimensions  🔧 **INFRASTRUCTURE BUILT · CATALOGUE DATA OWED**
+### F-30 · No product is shippable — zero weight, zero dimensions  🔧 **INFRASTRUCTURE BUILT · 🔒 ISOLATION FIXED · CATALOGUE DATA OWED**
 - **Status** `HARD BLOCKER · CREDENTIAL-FREE` · **Engine** Logistics
-- **Evidence** `product_variant`: **307 total · weight 0 · length 0 · width 0 ·
-  height 0**. Not "some missing" — not one variant of 307 has any of the four.
+- **Evidence** `product_variant`: **307 total — 250 live, 57 soft-deleted.**
+- **🔑 Corrected 2026-12-25: the measurements are `NULL`, not `0`.** Not one row holds a
+  literal `0`. This matters because ADR-010 §9.2 makes "zero is wrong, not missing"
+  load-bearing — so **any validation or backfill written against `weight = 0` matches
+  nothing at all.**
+- **🚨 Corrected 2026-12-25: all 50 live products DO carry a weight** (1200 g × 40,
+  400 g × 10) — unsourced seed data the ADR states does not exist. **A backfill must not
+  overwrite these, and must not trust them either.** They sit exactly where a careless
+  "fill the gaps" pass would pick them up and treat them as measured.
 - **Why it matters** Every carrier prices on chargeable weight (the greater of
   actual and volumetric). A rate call today can only be made by **inventing a
   weight**, and an invented weight produces a quote the carrier will not honour:
@@ -643,13 +656,50 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ---
 
-### F-31 · There is no Philippine origin address anywhere  🔧 **MODEL BUILT · SELLER DATA OWED**
+### F-31 · There is no Philippine origin address anywhere  🚨 **MODEL BUILT · GATE UNWIRED · VERIFICATION PATH AND SELLER DATA OWED**
+
+> **⛔ ADR-010 §10.2 is REOPENED** (owner ruling 2026-12-25). Its text is deliberately left
+> unreworded, so the claim and its refutation sit side by side.
+
+- **🚨🔑 The booking path is wired to nothing — the same class of defect as F-26.**
+  Verified three ways on 2026-12-25, by two independent audits and then by hand:
+  1. **`bookShipment` has no production caller.** Every reference is its own unit spec or
+     `integration-tests/.../ph-fulfillment-lifecycle.spec.ts:26`, which **imports the
+     function directly** instead of reaching it through the application.
+  2. **The Medusa provider does not call it.**
+     `apps/api/src/modules/ubid-fulfillment/services/ubid-carrier-fulfillment.ts:143`
+     carries the comment *"Booking runs through lib/ubid-shipping/booking.ts, which owns
+     the idempotency key, the origin gate and orphan-waybill recovery"* — then returns
+     `{ data, labels: [] }` without calling any of it. **The delegation the comment
+     asserts does not exist in code.**
+  3. **Nothing in production can set `serviceability = 'SERVICEABLE'`.** The only writer is
+     `repo.ts:118`, which sets `'UNKNOWN'` on address edit. `'SERVICEABLE'` appears only in
+     a test and in the migration's CHECK constraint.
+- **🔑 So `assertOriginUsable` is a genuine fail-closed gate that sits OFF the production
+  path — and could not be passed even if it were wired.** ADR-010 §10.2's "proven through
+  the real application path" holds only in the sense that **nobody can book at all.** Real
+  seller addresses alone cannot close F-31: **a serviceability verification path is also
+  owed.**
+- **⛔ Queued as ONE ticket** (owner 2026-12-25, after F-30 isolation and the FX gate): the
+  provider calls `bookShipment` (idempotency key, origin gate, orphan-waybill recovery); a
+  verification path that can set `SERVICEABLE`; and **tests that enter via the provider or
+  the route, never by importing the function.** Tier A review.
+- **🔑 Reuse, do not rebuild** PH province data already exists — 77 ISO 3166-2 entries at
+  `packages/vendor/src/lib/data/country-states.ts:780`. PSGC regions, cities, barangays and
+  city↔ZIP are what is actually missing.
 - **Status** `HARD BLOCKER · CREDENTIAL-FREE` · **Engine** Logistics
 - **Evidence** The `seller` table has **no address columns** (23 columns
   audited — name, handle, email, logo, currency_code, status, phone, … and no
   street/city/province/postal). The only addresses in the system are 6 stock
   locations: Berlin DE, Amsterdam NL, Munich DE, Paris FR, Madrid ES, and one
   empty `probe-loc`.
+- **Corrected 2026-12-25** it is **5** live stock-location addresses — `probe-loc` is
+  soft-deleted — `DE` 2 · `NL` 1 · `FR` 1 · `ES` 1 · **`PH` 0**, all with NULL
+  province/postal/phone. The audit also **missed 40 live `seller_address` rows**.
+  **Those 40 are test data, not real seller data** (owner asked; nothing deleted or
+  edited): 40 rows carry only **2 distinct street values** — `1 St` ×38 and `1 Test St`
+  ×2 — and 2 distinct phones, all Berlin/`de`, all created inside the 2026-09-02→04
+  seller-registration probe window.
 - **Why it matters** A waybill needs a real, serviceable pickup address with a
   contact name and phone. uBid cannot produce one for any seller, so **no
   carrier integration can be booked** however good the adapter is.
@@ -805,6 +855,91 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   it would have broken the API at boot. Caught before commit; correct specifier
   is `@medusajs/medusa/fulfillment-manual`. `medusa start` on a spare port then
   reported `Server is ready` and served `/health` 200.
+
+### 🚧 F-38 · PHP prices are invented FX  🛑 **LAUNCH BLOCKER**
+- **Status** `LAUNCH GATE — owner ruling 2026-12-25` · **Engine** Supply / Comparison
+- **🚨 Evidence** Of the live PHP prices, **1,112 are exactly `56.0000 ×` their USD
+  source — a single ratio with zero variance across all 1,112 rows**, which only a
+  hardcoded multiplier produces. `ops/migrations/2026-09-02-php-offer-price-rules.sql`
+  states the cloning outright: *"Each PHP price was cloned from a USD price"*. Only ~102
+  peso prices were ever authored. Price mix: `php` 1,214 · `eur` 1,127 · `usd` 1,113.
+- **Contradicts** **ADR-004 ruling 8 — "No invented foreign exchange."**
+- **🔑 Contained, and the containment was designed for exactly this.** All 1,112 are
+  recorded in `ubid_price_history` as `change_type = BASELINE`, and C-12's
+  `substantiateDiscount` refuses a BASELINE as a "was". **So the fabricated numbers
+  cannot be laundered into a discount claim.** This is the 🔑🔑 guard in C-12 earning its
+  keep on a case it was not written for.
+- **⛔ THE LAUNCH GATE** PHP prices must come from **real seller-set prices, or a real FX
+  source with a recorded rate and date. Never a hardcoded multiplier.** uBid does not
+  launch with cloned prices on the storefront.
+- **⛔ Not an emergency, and no containment ruled** (owner 2026-12-25): the site is not
+  live, so these are dev prices. **Delete nothing** — the rows stay as evidence.
+- **⛔ No bulk re-pricing.** C-12's recorder is an append-only trigger, so a bulk pass
+  would permanently write ~3,454 fabricated `UPDATED` history rows — manufacturing the
+  very fake "was" price C-12 exists to prevent. Follow F-32 instead: **add PH supply
+  beside the EU demo data; never convert it.**
+
+---
+
+### 🔒 F-39 · Cross-seller writes across the vendor API  🚨 **1 FIXED · 14 OPEN (ALL UPSTREAM)**
+- **Status** `AUTHORIZATION` · **Engine** Foundation / Security
+- **The defect class** a route resolves a *legitimate, authenticated* seller id and then
+  fails to check that **the resource it writes belongs to that seller**. Not header
+  spoofing: core's `ensureSellerMiddleware` (`packages/core/src/api/vendor/middlewares.ts`,
+  matcher `/vendor/*`) validates the `x-seller-id` header against `seller_member`, so the
+  caller's identity is sound. What was missing is resource ownership.
+- **✅ FIXED — `POST /vendor/shipping/variants`.** `ubid_variant_shipping` was keyed on
+  `variant_id` alone and the route used the seller id only to require the header and stamp
+  `source_ref`. **193 of 250 live variants are offered by 2–5 sellers**, so any seller
+  could overwrite any other seller's measurements — and the audit trail named the
+  overwriter as the author. Fixed by re-keying to `(seller_id, variant_id)`, checking
+  every variant against Mercur's own `offer` relation **in SQL** before any write, scoping
+  the summary read, and a DDL CHECK that `source_ref` cannot name a seller other than the
+  row's owner. **8/8 mutation controls killed** (6 data-layer, 2 route-level).
+- **🔑 The grain was a design question, not a concession.** Two sellers ship the same shoe
+  in different boxes; the parcel a carrier rates is the one *that* seller packs. Per-seller
+  is correct — which also settles F-30's open "250 or 1,107?" question.
+- **🔑 uBid's own 25 vendor routes audited clean.** All 18 writes enforce ownership, mostly
+  as SQL scopes in the repo layer. **The risk inverted: all 14 remaining findings are in
+  upstream `packages/core`** (171 routes, 157 writes).
+- **⛔ 14 OPEN, severity-ranked** — worst first: `POST /vendor/inventory-items/location-levels/batch`
+  (**zero checks, never references `seller_context`** — zero out a competitor's stock, or
+  inflate it to force oversells, many sellers per request); the same route's `:id` variant
+  (raw level ids bypass the parent check); `DELETE /vendor/products/:id` (**`auto_confirm`
+  on a draft hard-deletes another seller's product immediately, bypassing review**);
+  variant delete/update; `price-lists/:id/prices/batch` (**reparents** another seller's
+  prices); `shipping-options/:id/rules/batch`; product update/variants/attributes;
+  `sales-channels/:id/products` (**`add` checked, `remove` not** — delists a seller from
+  the storefront); `collections/:id/products`; `customer-groups/:id/customers` (**write
+  becomes a cross-seller PII leak via read-back**); `inventory-items/:id/location-levels`.
+  Full table: `vendor-route-authz-audit.md`.
+- **🔑🔑 The recurring tell is ASYMMETRY** — one branch scoped and its sibling not
+  (`delete` vs `create`, `remove` vs `add`) — and **`created_by: sellerId` used purely as
+  an audit stamp**, which is precisely the role `source_ref` played in the fixed defect.
+  **The validators already exist** (`ensureSellerOwnsProduct`, `validateSellerStockLocation`)
+  and are simply not called.
+- **⚖️ Ruling owed** these are upstream Mercur routes. Patch locally, or carry a fork?
+
+---
+
+### 🔎 F-40 · Claims of delegation that no call path reaches  ▶ **AUDIT LANE OPEN**
+- **Status** `AUDIT LANE — owner ruling 2026-12-25` · **Engine** Foundation
+- **Why it exists** F-26 (a payout pipeline the docs described and the code lacked) and
+  F-31 (a provider whose comment claims it delegates booking, and does not) are the same
+  defect wearing different clothes: **prose asserting a wiring nobody verified.** Both were
+  found by accident, months apart.
+- **The lane** find every comment, ADR and doc claim of the form *"runs through …",
+  "delegates to …", "owns …"* and **prove each one with a call path from a real entry
+  point** — a route, a provider method, a subscriber, a job. List the unreachable ones here.
+- **🔑 The method matters more than the list.** A test that imports the function it is
+  proving cannot show anything delegates to it. The call path has to start where a request
+  actually arrives.
+- **Known entries at open** F-31's provider comment (confirmed unreachable) and ADR-010's
+  §10.2 claim. F-18's audit adds a third: **ADR-010 §7's "RTS ⇒ seller notified"** — the
+  stock decision is recorded, the seller is not notified **and cannot be**, because the only
+  `emit` under `apps/api/src` is the payments webhook.
+
+---
 
 ### F-14 · Buyer protection
 - **Status** `NOT STARTED` · **Engine** Foundation
@@ -1323,7 +1458,17 @@ longer engineering. It is catalogue breadth and money rails.
 5. **Nothing is measured.** No analytics; most success metrics in this document are currently unmeasurable. (F-19)
 6. ~~**The database is still on one disk**~~ — **closed.** Source is on `surgechain/ubid`, database and media are encrypted off-box and restore-verified on a second machine, and the restore compiles. What remains is the backup key's single custody. (F-22, [`PRESERVATION.md`](./PRESERVATION.md))
 7. **Two designs exist only in agent memory** — the product matcher (S-6) and Flash Deals (C-9). Both should become ADRs.
-8. **Price history is not being recorded**, and cannot be recovered later. (C-12)
+8. ~~**Price history is not being recorded**~~ — **closed**, recording since 2026-09-04. (C-12)
+9. 🛑 **The peso prices on the storefront are invented FX** — 1,112 rows at a flat 56× the
+   USD price. A launch blocker, not a defect to patch. (F-38)
+10. 🔒 **14 upstream vendor routes let one seller write another seller's data.** uBid's own
+    25 routes are clean; the exposure is inherited. (F-39)
+11. 🚨 **The PH shipping lane is wired to nothing** — `bookShipment` has no production
+    caller and nothing can mark an address serviceable. (F-31)
+
+**⚠️ Numbering note** F-38–F-40 are assigned here. The F-18 notifications draft
+(`F-18-findings.md`, not yet an ADR) independently proposed F-38–F-44 for notification
+defects; **those must be renumbered from F-41 when ADR-011 lands.**
 
 ---
 

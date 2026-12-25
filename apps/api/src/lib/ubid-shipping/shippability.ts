@@ -131,17 +131,22 @@ export function combineParcels(parcels: Parcel[], divisor?: number): Parcel {
  * Map an imported product's shipping attributes.
  *
  * Shopify gives grams directly and does not carry dimensions on the variant,
+ * The seller is required: a Shopify connector syncs ONE seller's store, and a
+ * measurement with no owner is the state the seller-isolation defect wrote.
+ *
  * so an import can produce a weight and still be INCOMPLETE. That is the
  * correct outcome and it must not be rounded up to SHIPPABLE: a weight without
  * dimensions cannot produce a volumetric figure, and for a light bulky parcel
  * — which is most footwear — volumetric is the number that bills.
  */
 export function fromShopifyVariant(
+  seller_id: string,
   variant_id: string,
   src: { grams?: unknown; weight?: unknown; weight_unit?: unknown; requires_shipping?: unknown },
   source_ref?: string
 ): VariantShipping {
   const base: VariantShipping = {
+    seller_id,
     variant_id,
     weight_grams: null, length_mm: null, width_mm: null, height_mm: null,
     package_type: "BOX",

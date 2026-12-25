@@ -16,6 +16,13 @@ import type { DimensionSource, PackageType, PickupOrigin, VariantShipping } from
 
 export const newAddressId = () => `ubspa_${crypto.randomBytes(12).toString("hex")}`
 
+export class MeasurementRejected extends Error {
+  constructor(reason: string) {
+    super(`measurement rejected — ${reason}`)
+    this.name = "MeasurementRejected"
+  }
+}
+
 export class OriginRejected extends Error {
   readonly missing: string[]
   constructor(missing: string[], reason?: string) {
@@ -141,6 +148,8 @@ export const defaultPickupAddress = async (knex: any, seller_id: string) => {
 /* ── variant measurements (F-30) ────────────────────────────────────────── */
 
 export interface VariantShippingInput {
+  /** Required. The measurement's owner — see the PK on (seller_id, variant_id). */
+  seller_id: string
   variant_id: string
   weight_grams?: number | null
   length_mm?: number | null
@@ -161,7 +170,14 @@ export interface VariantShippingInput {
 export const upsertVariantShipping = async (
   knex: any, input: VariantShippingInput
 ): Promise<VariantShipping & { missing: string[] }> => {
+  if (!input.seller_id) {
+    // Not a 500 waiting to happen: a measurement with no owner is the exact
+    // state the seller-isolation defect wrote, so it is refused in the layer
+    // that owns the grain rather than trusted to every caller.
+    throw new MeasurementRejected("seller_id is required to record a measurement")
+  }
   const candidate: Partial<VariantShipping> = {
+    seller_id: input.seller_id,
     variant_id: input.variant_id,
     weight_grams: input.weight_grams ?? null,
     length_mm: input.length_mm ?? null,
@@ -174,10 +190,10 @@ export const upsertVariantShipping = async (
 
   const { rows } = await knex.raw(
     `INSERT INTO ubid_variant_shipping
-       (variant_id, weight_grams, length_mm, width_mm, height_mm, package_type,
-        shippable_state, source, source_ref)
-     VALUES (:v, :w, :l, :wd, :h, :pkg, :state, :src, :ref)
-     ON CONFLICT (variant_id) DO UPDATE SET
+       (seller_id, variant_id, weight_grams, length_mm, width_mm, height_mm,
+        package_type, shippable_state, source, source_ref)
+     VALUES (:s, :v, :w, :l, :wd, :h, :pkg, :state, :src, :ref)
+     ON CONFLICT (seller_id, variant_id) DO UPDATE SET
        weight_grams = EXCLUDED.weight_grams,
        length_mm = EXCLUDED.length_mm,
        width_mm = EXCLUDED.width_mm,
@@ -189,6 +205,7 @@ export const upsertVariantShipping = async (
        updated_at = now()
      RETURNING *`,
     {
+      s: input.seller_id,
       v: input.variant_id, w: candidate.weight_grams, l: candidate.length_mm,
       wd: candidate.width_mm, h: candidate.height_mm,
       pkg: input.package_type ?? "BOX", state, src: input.source,
@@ -198,14 +215,44 @@ export const upsertVariantShipping = async (
   return { ...rows[0], missing: missingMeasurements(candidate) }
 }
 
+/**
+ * 🔒 Does this seller actually offer these variants?
+ *
+ * The authorization check lives here, in SQL, for the reason this file's header
+ * already gives: a check in the caller is a check the next caller forgets. It
+ * returns the subset the seller genuinely offers, so a caller cannot mistake
+ * "some were rejected" for "all were accepted".
+ *
+ * `offer` is the marketplace's own seller-to-variant relation — the same one
+ * pricing isolation (C-2) scopes on — so this introduces no second notion of
+ * ownership that could drift from the first.
+ */
+export const variantsOfferedBySeller = async (
+  knex: any, seller_id: string, variant_ids: string[]
+): Promise<Set<string>> => {
+  if (!seller_id || variant_ids.length === 0) return new Set()
+  const { rows } = await knex.raw(
+    `SELECT DISTINCT variant_id FROM offer
+      WHERE seller_id = :s AND variant_id = ANY(:ids) AND deleted_at IS NULL`,
+    { s: seller_id, ids: variant_ids }
+  )
+  return new Set(rows.map((r: { variant_id: string }) => r.variant_id))
+}
+
 /** What a seller still has to measure — the catalogue's real state. */
-export const shippabilitySummary = async (knex: any, variant_ids?: string[]) => {
+export const shippabilitySummary = async (
+  knex: any, seller_id: string, variant_ids?: string[]
+) => {
+  if (!seller_id) {
+    throw new MeasurementRejected("seller_id is required to summarise shippability")
+  }
   const { rows } = await knex.raw(
     variant_ids?.length
       ? `SELECT shippable_state, count(*)::int c FROM ubid_variant_shipping
-          WHERE variant_id = ANY(:ids) GROUP BY 1`
-      : `SELECT shippable_state, count(*)::int c FROM ubid_variant_shipping GROUP BY 1`,
-    variant_ids?.length ? { ids: variant_ids } : {}
+          WHERE seller_id = :s AND variant_id = ANY(:ids) GROUP BY 1`
+      : `SELECT shippable_state, count(*)::int c FROM ubid_variant_shipping
+          WHERE seller_id = :s GROUP BY 1`,
+    variant_ids?.length ? { s: seller_id, ids: variant_ids } : { s: seller_id }
   )
   const out: Record<string, number> = {
     SHIPPABLE: 0, INCOMPLETE: 0, NOT_SHIPPABLE: 0, DIGITAL: 0,
@@ -226,6 +273,7 @@ export const applyImportedShipping = async (
   knex: any, mapped: VariantShipping
 ): Promise<VariantShipping & { missing: string[] }> =>
   upsertVariantShipping(knex, {
+    seller_id: mapped.seller_id,
     variant_id: mapped.variant_id,
     weight_grams: mapped.weight_grams,
     length_mm: mapped.length_mm,

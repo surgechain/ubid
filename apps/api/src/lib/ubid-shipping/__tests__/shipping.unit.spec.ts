@@ -150,7 +150,7 @@ describe("F-30 — shippability, without inventing a single number", () => {
   })
 
   it("Shopify import: a weight WITHOUT dimensions stays INCOMPLETE", () => {
-    const v = fromShopifyVariant("var_1", { grams: 850 }, "shopify:123")
+    const v = fromShopifyVariant("sel_a", "var_1", { grams: 850 }, "shopify:123")
     expect(v.weight_grams).toBe(850)
     expect(v.source).toBe("IMPORT_SHOPIFY")
     // The load-bearing assertion: a weight alone cannot produce a volumetric
@@ -159,14 +159,14 @@ describe("F-30 — shippability, without inventing a single number", () => {
   })
 
   it("Shopify import: maps pounds and grams, and DROPS an unknown unit", () => {
-    expect(fromShopifyVariant("v", { weight: 2, weight_unit: "lb" }).weight_grams).toBe(907)
-    expect(fromShopifyVariant("v", { weight: 500, weight_unit: "g" }).weight_grams).toBe(500)
+    expect(fromShopifyVariant("sel_a", "v", { weight: 2, weight_unit: "lb" }).weight_grams).toBe(907)
+    expect(fromShopifyVariant("sel_a", "v", { weight: 500, weight_unit: "g" }).weight_grams).toBe(500)
     // A pound read as a kilogram is a 2.2x error that looks plausible.
-    expect(fromShopifyVariant("v", { weight: 2, weight_unit: "stone" }).weight_grams).toBeNull()
+    expect(fromShopifyVariant("sel_a", "v", { weight: 2, weight_unit: "stone" }).weight_grams).toBeNull()
   })
 
   it("Shopify import: requires_shipping false becomes DIGITAL, not INCOMPLETE", () => {
-    expect(fromShopifyVariant("v", { requires_shipping: false }).shippable_state).toBe("DIGITAL")
+    expect(fromShopifyVariant("sel_a", "v", { requires_shipping: false }).shippable_state).toBe("DIGITAL")
   })
 
   it("reports the catalogue's real shape — which today is 100% incomplete", () => {
