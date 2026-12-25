@@ -60,3 +60,25 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - The merchandising sweeper and its detector are not atomic: with more than one cron worker, worker B reports a false defect for what A just demoted.
 - 98 soft-deleted offers still carry live price rows.
 - Every integration spec written by an agent but not yet run is coverage we do not have: 11 authorization routes, flash-deals vendor, and ph-booking-via-provider.
+
+## Found by review wave 2 (2026-12-25)
+
+### Flash deals / honest pricing — the fabricated "was" is NOT closed
+- A seller can raise an offer's base price, publish a flash deal at the old price, and the public surface advertises `was 9000, -77%`. A price that existed for one HTTP round-trip becomes a 30-day "was". The PROMOTION gate added in `e5d1f1ee` is satisfied by a flash deal, so it narrowed nothing here. Needs a minimum-duration or lowest-prior-30-day (Omnibus) reference rule.
+- A deal 1 centavo under base yields `was_minor` with `discount_pct: 0` — a 0% strikethrough. Refuse it.
+- Every C-9 refusal is bypassable through the GENERIC price-list API: the deal is just a seller-linked `price_list`, and `POST /vendor/price-lists/:id` can set `ends_at: null`, a retroactive `starts_at`, resurrect an ended deal, or flip `type` to `override` so the cart charges ABOVE base while the reader still shows BASE. `prices/batch` with `rules:{}` drops the `offer_id` rule and prices every seller's offer on a shared variant.
+- Windows accept 1970 starts and +10y ends; edits move `starts_at` arbitrarily backwards.
+- Naive timestamps parse as server-local UTC; Philippine wall-clock is 8 hours off.
+
+### Tax — the refusals govern nothing
+- `apps/api/src/lib/ubid-tax/` has ZERO importers outside itself. Both upstream silent-zero paths are still live on every PH checkout, and `ubid_tax_policy.state` has no effect on `tax_rate`: an admin creating a rate charges VAT while the policy reads UNRULED, and SUSPENDED does not disable anything. The mechanism exists; nothing calls it.
+- `ACTIVE` only checks the rate id is NOT NULL — it accepts a nonexistent or soft-deleted rate, which is the exact silent zero it claims to end.
+- The precision break is wider than VAT: it fires first on the unrounded payment amount in `allocation.ts`, and percentage commission is equally unrounded — hidden only because all live commission amounts are 0. Fix at the loader boundary before EITHER VAT or percentage commission goes live.
+- A missing `tp_system` provider would insert a NULL provider_id and throw on every PH cart.
+
+### Shipping
+- `cancelFulfillment` does not call `cancelShipment`: Medusa's compensation leaves the row BOOKED and the idempotency key occupied, so a retry returns the cancelled waybill.
+- `bookingKeyFor` ignores the fulfillment, so partial fulfillments of one order all share the first parcel's waybill.
+- Nothing populates booking context on the real checkout path, so `POST /vendor/orders/:id/fulfillments` currently always throws FulfillmentContextMissing — the delegation only works for hand-built data.
+- `ph-booking-via-provider.spec.ts` resolves the wrong provider ids (`fp_mock-ph_mock-ph` vs the real `fp_ubid-carrier_mock-ph`), so it cannot start.
+- Verification has a TOCTOU: a concurrent address edit can be stamped SERVICEABLE for an address the carrier never saw.
