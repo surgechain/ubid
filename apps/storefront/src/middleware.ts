@@ -158,7 +158,19 @@ export async function middleware(request: NextRequest) {
   if (!urlHasCountryCode && countryCode) {
     const redirectPath = pathname === '/' ? '' : pathname;
     const queryString = request.nextUrl.search ? request.nextUrl.search : '';
-    const redirectUrl = `${request.nextUrl.origin}/${countryCode}${redirectPath}${queryString}`;
+    // Behind nginx, request.nextUrl.origin is the INTERNAL origin
+    // (http://localhost:3000), so redirecting to it sent every visitor who
+    // opened the bare domain to a host that does not exist off this machine.
+    // Build the origin from the proxy headers nginx sets instead.
+    const forwardedHost =
+      request.headers.get('x-forwarded-host') ?? request.headers.get('host');
+    const forwardedProto =
+      request.headers.get('x-forwarded-proto') ??
+      request.nextUrl.protocol.replace(':', '');
+    const origin = forwardedHost
+      ? `${forwardedProto}://${forwardedHost}`
+      : request.nextUrl.origin;
+    const redirectUrl = `${origin}/${countryCode}${redirectPath}${queryString}`;
     return NextResponse.redirect(redirectUrl, 307);
   }
 

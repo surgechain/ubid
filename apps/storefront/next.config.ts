@@ -1,7 +1,12 @@
+import path from 'node:path';
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // F-29: pin the file-tracing root to the monorepo root. Without this Next
+  // infers it from the nearest lockfile and a stray ~/bun.lock silently moved
+  // the standalone bundle to .next/standalone/mercur/apps/storefront.
+  outputFileTracingRoot: path.join(__dirname, '../../'),
   trailingSlash: false,
   reactStrictMode: true,
   logging: {

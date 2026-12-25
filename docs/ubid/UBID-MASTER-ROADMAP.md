@@ -1139,8 +1139,8 @@ seller", we lose the ability to notice that it is wrong.
 
 ---
 
-### F-29 · Storefront runs `next start` against an `output: standalone` build  🧹 **OPEN — operations hygiene**
-- **Status** `DEPLOYMENT HYGIENE` · **Engine** Ops
+### F-29 · Storefront runs `next start` against an `output: standalone` build  ✅ **CLOSED — and it had already caused an outage**
+- **Status** `CLOSED 2026-12-25` · **Engine** Ops
 - **Evidence** `/var/log/mercur-storefront.err.log` (last written
   **2026-09-04 00:14 UTC**, stale — the storefront has logged nothing since):
   - `⚠ "next start" does not work with "output: standalone" configuration.`
@@ -1154,9 +1154,53 @@ seller", we lose the ability to notice that it is wrong.
   invisible until a deploy behaves differently from a local run. The
   lockfile-root ambiguity is the same hazard one level down: a stray lockfile in
   `$HOME` silently redefines the workspace root for tracing.
-- **Owed** Either drop `output: standalone` or start via
-  `node .next/standalone/server.js`; remove or relocate the stray `$HOME`
-  lockfile. ⛔ Operations backlog — **not** a Stage 1 Payments task.
+- **🚨 It stopped being hygiene.** `mercur-storefront.service` exited **0** at
+  **2026-12-24 21:04:36 UTC** and `Restart=on-failure` does not restart a clean
+  exit, so the storefront stayed dead. `ubid.surgechain.io` served **502 to every
+  buyer page for 7h 40m** until it was found on 2026-12-25. The API, nginx and
+  Postgres were healthy throughout — only the storefront was gone. Recorded as
+  hygiene on 2026-09-04; the warning was the whole defect.
+- **🔑 Three faults, not one.** The warning named only the first.
+  1. `next start` against an `output: standalone` build.
+  2. **The standalone bundle was never runnable.** The stray `~/bun.lock`
+     redefined the workspace root, so the bundle was emitted at
+     `.next/standalone/`**`mercur`**`/apps/storefront/server.js` with
+     `$HOME`'s `package.json` (`playwright` only) at its root. Running it as the
+     warning advised would have failed on the path alone.
+  3. **`.next/static` and `public/` were never copied in.** `next build` does not
+     copy them — the deploy step must, and there was no deploy step. The bundle
+     would have booted and served every page with no CSS, no JS and no images.
+- **✅ Fixed** `outputFileTracingRoot` pinned to the monorepo root in
+  `apps/storefront/next.config.ts`, so no stray lockfile can move the trace root
+  again; `ops/storefront-deploy.sh` assembles `static`, `public` and `.env` into
+  the bundle and **refuses with a diagnostic** if `server.js` is at the wrong
+  path; the unit runs `node server.js` from the bundle with **`Restart=always`**.
+- **Evidence** Rebuilt clean — no `next start` warning, no lockfile warning,
+  `server.js` at `.next/standalone/apps/storefront/`, monorepo `package.json` at
+  the bundle root. Through nginx on the live domain: `/ph` 200 (525,934 bytes),
+  `/ph/best-deals` 200 with **38 products from the live API**, `/ph/categories`
+  200, `/ph/stores` 200, CSS 200, JS chunks 200, `public/` asset 200, `/health`
+  200, `/seller` 301. **`SIGTERM` to the main PID — the exact 2026-12-24 failure
+  — now returns `active` with a new PID and 200 within 10s.**
+- **🔑 A second, older defect surfaced while proving the first.** `/` redirected
+  to **`https://localhost:3000/ph`**: the locale middleware built its redirect
+  from `request.nextUrl.origin`, which behind nginx is the *internal* origin.
+  Every visitor who typed the bare domain was sent to a host that does not exist
+  off this machine. It is **not a regression from this work** — `src/middleware.ts`
+  was last touched **2026-07-27 (`8840e12a`)** and the status code was always a
+  correct-looking `307`, which is why six weeks of audits never caught it; only
+  the `Location` header was wrong. Now derived from the proxy headers nginx
+  already sets, and `/` → `https://ubid.surgechain.io/ph` → 200.
+- **⚠️ Note for the next deploy** the running build is newer than the
+  2026-09-04 00:12 one it replaced — it includes `a2489d06`, `6c8ca814`,
+  `cbdce152` and `4be1dc3c`. Those four are API-side, so the storefront is
+  unaffected in substance, but production is no longer serving a three-month-old
+  bundle.
+- **⛔ Still owed** the stray `~/bun.lock`, `~/package.json` and
+  `~/node_modules/playwright` are **left in place** — the home-directory `.mjs`
+  screenshot scripts import from them. Pinning the trace root makes them
+  harmless to the build; relocating them is still worth doing, and is now
+  cosmetic rather than load-bearing.
 
 ---
 
