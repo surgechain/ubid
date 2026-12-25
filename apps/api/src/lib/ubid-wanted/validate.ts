@@ -19,6 +19,34 @@ export const DESCRIPTION_MAX = 2000
 export const MESSAGE_MAX = 2000
 /** Past this a "want" is a procurement contract, not a marketplace post. */
 export const QUANTITY_MAX = 10_000
+/**
+ * 🔑 The largest figure anyone may name, in minor units: ₱100,000,000,000.
+ *
+ * An upper bound is not tidiness. `bigint` tops out below what a JS number can
+ * express, so an unbounded validator hands pg a value it refuses and the buyer
+ * gets a 500; and above `Number.MAX_SAFE_INTEGER` the figure that reaches the
+ * column is not the figure that was typed — 9007254740993 arriving as …992 is
+ * the precise failure this lane's money rules exist to prevent.
+ */
+export const MINOR_UNITS_MAX = 10_000_000_000_000
+
+/**
+ * ⛔ Volume caps. Abuse on this board has no other remedy.
+ *
+ * These numbers are duplicated in ops/migrations/2026-12-25-ubid-wanted-moderation.sql,
+ * which enforces them in triggers because a count cannot live in a CHECK. The
+ * duplication is deliberate and tested: the unit suite walks past each cap
+ * through this library and again through raw SQL, so the two layers cannot
+ * drift apart in silence.
+ */
+export const MAX_OPEN_POSTS_PER_CUSTOMER = 10
+export const MAX_POSTS_PER_HOUR_PER_CUSTOMER = 20
+/**
+ * Counted over ALL statuses, which is the fix: `ubid_wr_one_active_uk` bounds
+ * only ACTIVE rows, so "respond → buyer declines → respond again" was unbounded
+ * and every declined row stayed on the buyer's screen.
+ */
+export const MAX_RESPONSES_PER_SELLER_PER_POST = 3
 
 export class WantedRejected extends Error {
   /** The fields a caller has to fix. Named, because "invalid" makes a buyer guess. */
@@ -60,9 +88,18 @@ export const minorUnits = (value: unknown, field: string): number | null => {
   if (typeof n !== "number" || !Number.isFinite(n)) {
     throw new WantedRejected(`${field} must be a whole number of minor units`, [field])
   }
-  if (!Number.isInteger(n)) {
+  if (!Number.isSafeInteger(n)) {
+    // `Number.isInteger` is the wrong test: 1e300 and 2**63 are integers that
+    // pg cannot store, and 9007199254740993 is an integer that arrives here as
+    // 9007199254740992 — a price nobody typed.
     throw new WantedRejected(
       `${field} must be an integer number of minor units — ${n} is not a chargeable amount`,
+      [field]
+    )
+  }
+  if (n > MINOR_UNITS_MAX) {
+    throw new WantedRejected(
+      `${field} must not exceed ${MINOR_UNITS_MAX} minor units`,
       [field]
     )
   }
@@ -119,18 +156,29 @@ const money = (
   return { amount: value, code: currencyCode }
 }
 
+/**
+ * A count of things, bounded at both ends.
+ *
+ * `Number(value)` is not used, because it turns `true` into 1 and `[7]` into 7 —
+ * a quantity the caller never sent. A non-number is refused rather than read as
+ * a number, which is the rule `minorUnits` already follows.
+ */
+const countOf = (value: unknown, field: string): number => {
+  const n = typeof value === "string" ? Number(value.trim()) : value
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 1) {
+    throw new WantedRejected(`${field} must be a whole number of 1 or more`, [field])
+  }
+  if (n > QUANTITY_MAX) {
+    throw new WantedRejected(`${field} must not exceed ${QUANTITY_MAX}`, [field])
+  }
+  return n
+}
+
 const quantityOf = (value: unknown): number => {
   if (value === undefined || value === null || value === "") {
     return 1
   }
-  const n = typeof value === "string" ? Number(value.trim()) : value
-  if (typeof n !== "number" || !Number.isInteger(n) || n < 1) {
-    throw new WantedRejected("quantity must be a whole number of 1 or more", ["quantity"])
-  }
-  if (n > QUANTITY_MAX) {
-    throw new WantedRejected(`quantity must not exceed ${QUANTITY_MAX}`, ["quantity"])
-  }
-  return n
+  return countOf(value, "quantity")
 }
 
 /** Validate and normalise a new post. Throws `WantedRejected`, never returns half a post. */
@@ -198,17 +246,10 @@ export const validateResponse = (
   }
 
   const givenQuantity: unknown = input.available_quantity
-  let available: number | null = null
-  if (givenQuantity !== undefined && givenQuantity !== null && givenQuantity !== "") {
-    const n = Number(givenQuantity)
-    if (!Number.isInteger(n) || n < 1) {
-      throw new WantedRejected(
-        "available_quantity must be a whole number of 1 or more, or omitted",
-        ["available_quantity"]
-      )
-    }
-    available = n
-  }
+  const available: number | null =
+    givenQuantity === undefined || givenQuantity === null || givenQuantity === ""
+      ? null
+      : countOf(givenQuantity, "available_quantity")
 
   return {
     message,

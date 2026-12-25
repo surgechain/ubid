@@ -24,7 +24,10 @@
 
 import crypto from "crypto"
 
-import { validatePost, validateResponse, WantedRejected } from "./validate"
+import {
+  MAX_OPEN_POSTS_PER_CUSTOMER, MAX_RESPONSES_PER_SELLER_PER_POST,
+  validatePost, validateResponse, WantedRejected,
+} from "./validate"
 import type {
   CreateWantedPostInput, CreateWantedResponseInput, SqlRunner,
   UpdateWantedPostInput, UpdateWantedResponseInput, WantedPostPublicView,
@@ -45,6 +48,32 @@ export class WantedConflict extends Error {
 /** Postgres unique-violation. A duplicate must collide, not create a twin. */
 const isUniqueViolation = (e: unknown): boolean =>
   typeof e === "object" && e !== null && (e as { code?: string }).code === "23505"
+
+/**
+ * A volume cap raised by the moderation migration's triggers.
+ *
+ * The triggers raise check_violation with a named cap in the message. A caller
+ * who hits the cap is over their allowance, not malformed, so it becomes the
+ * same WantedConflict a duplicate produces — 409, never a 500 — whichever of the
+ * two layers stopped the write.
+ */
+const isCapViolation = (e: unknown): boolean => {
+  if (typeof e !== "object" || e === null) {
+    return false
+  }
+  const err = e as { code?: string; message?: string }
+  return err.code === "23514" && typeof err.message === "string" &&
+    /_cap:/.test(err.message)
+}
+
+const asConflict = (e: unknown, reason: string): never => {
+  if (isUniqueViolation(e) || isCapViolation(e)) {
+    throw new WantedConflict(
+      isCapViolation(e) ? (e as { message: string }).message : reason
+    )
+  }
+  throw e as Error
+}
 
 /** bigint arrives from pg as a string. Minor units are integers, so make them one. */
 const asMinor = (value: string | number | null): number | null =>
@@ -147,22 +176,102 @@ export const createPost = async (
     department_id: post.department_id,
   })
 
-  const { rows } = await sql.raw<WantedPostRow>(
-    `INSERT INTO ubid_wanted_post
-       (id, customer_id, title, description, category_id, department_id,
-        budget_amount_minor, budget_currency_code, quantity)
-     VALUES (:id, :c, :title, :descr, :cat, :dept, :amount, :currency, :qty)
-     RETURNING *`,
-    {
-      id: newPostId(), c: customer_id.trim(), title: post.title,
-      descr: post.description, cat: taxonomy.category_id, dept: taxonomy.department_id,
-      // 🔑 null, never 0. `validatePost` has already refused a supplied 0, and
-      // this is the other half: an omitted budget reaches the column as NULL.
-      amount: post.budget_amount_minor, currency: post.budget_currency_code,
-      qty: post.quantity,
+  // ⛔ The open-post cap is a term of the INSERT, not a read before it. A
+  // read-then-write would let two requests each see nine open posts and both
+  // write the tenth, and a cap a flooder can win by sending two requests at once
+  // is not a cap. The trigger in the moderation migration is the second layer,
+  // for the caller that never comes through this function at all.
+  try {
+    const { rows } = await sql.raw<WantedPostRow>(
+      `INSERT INTO ubid_wanted_post
+         (id, customer_id, title, description, category_id, department_id,
+          budget_amount_minor, budget_currency_code, quantity)
+       SELECT :id::text, :c::text, :title::text, :descr::text, :cat::text,
+              :dept::text, :amount::bigint, :currency::text, :qty::integer
+        WHERE (SELECT count(*) FROM ubid_wanted_post open_post
+                WHERE open_post.customer_id = :c::text
+                  AND open_post.status = 'OPEN') < :cap::integer
+       RETURNING *`,
+      {
+        id: newPostId(), c: customer_id.trim(), title: post.title,
+        descr: post.description, cat: taxonomy.category_id, dept: taxonomy.department_id,
+        // 🔑 null, never 0. `validatePost` has already refused a supplied 0, and
+        // this is the other half: an omitted budget reaches the column as NULL.
+        amount: post.budget_amount_minor, currency: post.budget_currency_code,
+        qty: post.quantity, cap: MAX_OPEN_POSTS_PER_CUSTOMER,
+      }
+    )
+    if (!rows[0]) {
+      throw new WantedConflict(
+        `you already have ${MAX_OPEN_POSTS_PER_CUSTOMER} open wanted posts — ` +
+          `close one before posting another`
+      )
     }
+    return rows[0]
+  } catch (e) {
+    if (e instanceof WantedConflict) {
+      throw e
+    }
+    return asConflict(e, "that post could not be added to the board")
+  }
+}
+
+/* ── moderation ─────────────────────────────────────────────────────────── */
+
+/**
+ * ⛔ An operator takes a post down.
+ *
+ * Not a DELETE: the row is the evidence of the abuse, the sellers who answered
+ * it have responses pointing at it, and deleting it would hand the poster their
+ * cap slot straight back. REMOVED is terminal — every buyer write in this file
+ * carries `status = 'OPEN'`, so a removed post cannot be edited, closed,
+ * reopened or answered, and the browse (also `status = 'OPEN'`) stops rendering
+ * it marketplace-wide the moment this returns.
+ *
+ * There is no customer or seller argument on purpose. This is the one function
+ * here that is not owner-scoped, which is why it is named for who may call it
+ * and is reachable from no /store or /vendor route.
+ */
+export const removePostByOperator = async (
+  sql: SqlRunner,
+  post_id: string,
+  reason: string
+): Promise<WantedPostRow | null> => {
+  const why = reason?.trim()
+  if (!post_id || !why) {
+    // An unexplained takedown is one nobody can review or reverse.
+    throw new WantedRejected("a takedown needs a post id and a reason", ["reason"])
+  }
+  const { rows } = await sql.raw<WantedPostRow>(
+    `UPDATE ubid_wanted_post
+        SET status = 'REMOVED', removed_at = now(), removed_reason = :why,
+            closed_at = COALESCE(closed_at, now()), updated_at = now()
+      WHERE id = :id AND status <> 'REMOVED'
+      RETURNING *`,
+    { id: post_id, why }
   )
-  return rows[0]
+  return rows[0] ?? null
+}
+
+/** ⛔ An operator takes one seller's response down. Same reasoning, one row. */
+export const removeResponseByOperator = async (
+  sql: SqlRunner,
+  response_id: string,
+  reason: string
+): Promise<WantedResponseRow | null> => {
+  const why = reason?.trim()
+  if (!response_id || !why) {
+    throw new WantedRejected("a takedown needs a response id and a reason", ["reason"])
+  }
+  const { rows } = await sql.raw<WantedResponseRow>(
+    `UPDATE ubid_wanted_response
+        SET status = 'REMOVED', removed_at = now(), removed_reason = :why,
+            updated_at = now()
+      WHERE id = :id AND status <> 'REMOVED'
+      RETURNING *`,
+    { id: response_id, why }
+  )
+  return rows[0] ?? null
 }
 
 /** The buyer's own posts. Scoped in SQL — there is no "all posts" read here. */
@@ -312,7 +421,7 @@ export const responsesForBuyer = async (
     `SELECT r.*
        FROM ubid_wanted_response r
        JOIN ubid_wanted_post p ON p.id = r.post_id AND p.customer_id = :c
-      WHERE r.post_id = :p AND r.status <> 'WITHDRAWN'
+      WHERE r.post_id = :p AND r.status NOT IN ('WITHDRAWN','REMOVED')
       ORDER BY r.created_at ASC`,
     { c: customer_id.trim(), p: post_id }
   )
@@ -325,14 +434,24 @@ export const responsesForBuyer = async (
  * Scoped through the post, so a buyer can only answer a response addressed to
  * them. `status = 'ACTIVE'` in the predicate makes answering a withdrawn or
  * already-answered response a no-op rather than a silent overwrite.
+ *
+ * Two more terms, each closing a hole the earlier predicate left open:
+ *
+ *   * `p.id = :post` binds the response to the post in the URL. Without it a
+ *     buyer could answer a response belonging to any OTHER post of theirs, and
+ *     the notification intent built afterwards would name the wrong want;
+ *   * `p.status = 'OPEN'` freezes the thread when the post closes. Accepting an
+ *     offer on a post already marked FULFILLED is a state no reader can explain,
+ *     and no CHECK can forbid it because the two rows are in different tables.
  */
 export const answerResponseForBuyer = async (
   sql: SqlRunner,
   customer_id: string,
+  post_id: string,
   response_id: string,
   answer: "ACCEPTED" | "DECLINED"
 ): Promise<WantedResponseRow | null> => {
-  if (!customer_id?.trim() || !response_id) {
+  if (!customer_id?.trim() || !post_id || !response_id) {
     return null
   }
   if (answer !== "ACCEPTED" && answer !== "DECLINED") {
@@ -344,8 +463,9 @@ export const answerResponseForBuyer = async (
        FROM ubid_wanted_post p
       WHERE r.id = :id AND r.status = 'ACTIVE'
         AND p.id = r.post_id AND p.customer_id = :c
+        AND p.id = :post AND p.status = 'OPEN'
       RETURNING r.*`,
-    { id: response_id, c: customer_id.trim(), answer }
+    { id: response_id, post: post_id, c: customer_id.trim(), answer }
   )
   return rows[0] ?? null
 }
@@ -429,6 +549,14 @@ export const openPostForSeller = async (
 /**
  * Respond to a post.
  *
+ * ⛔ The per-post cap is counted over ALL of this seller's prior responses, not
+ * only the live one, and it is a term of the same INSERT. `ubid_wr_one_active_uk`
+ * bounds concurrency: a seller answers, the buyer declines, the slot frees, and
+ * the seller answers again — forever, with every declined row still on the
+ * buyer's screen. A cap on volume is the only thing that ends that loop, and
+ * counting rows in a separate statement first would let two simultaneous
+ * requests each read the same count.
+ *
  * The post's openness is checked by the INSERT itself — `SELECT … FROM
  * ubid_wanted_post WHERE id = :p AND status = 'OPEN'` inserts zero rows when the
  * post is missing or closed. No read-then-write window, and no handler that can
@@ -454,22 +582,41 @@ export const createResponse = async (
               :amount::bigint, :currency::text, :qty::integer
          FROM ubid_wanted_post p
         WHERE p.id = :p AND p.status = 'OPEN'
+          AND (SELECT count(*) FROM ubid_wanted_response prior
+                WHERE prior.post_id = p.id
+                  AND prior.seller_id = :s::text) < :cap::integer
        RETURNING *`,
       {
         id: newResponseId(), s: seller_id.trim(), p: post_id, msg: body.message,
         offer: body.offer_id, variant: body.variant_id,
         amount: body.offered_amount_minor, currency: body.offered_currency_code,
-        qty: body.available_quantity,
+        qty: body.available_quantity, cap: MAX_RESPONSES_PER_SELLER_PER_POST,
       }
     )
-    return rows[0] ?? null
-  } catch (e) {
-    if (isUniqueViolation(e)) {
+    if (rows[0]) {
+      return rows[0]
+    }
+    // Zero rows means the post is closed or gone, OR this seller is out of
+    // attempts. Both are refusals; only the message differs, so the count is
+    // read afterwards to pick it rather than before to decide the write.
+    const { rows: used } = await sql.raw<{ n: number }>(
+      `SELECT count(*)::int AS n FROM ubid_wanted_response
+        WHERE post_id = :p AND seller_id = :s`,
+      { p: post_id, s: seller_id.trim() }
+    )
+    if ((used[0]?.n ?? 0) >= MAX_RESPONSES_PER_SELLER_PER_POST) {
       throw new WantedConflict(
-        "you already have a live response to this post — edit or withdraw it instead"
+        `you have already answered this post ${MAX_RESPONSES_PER_SELLER_PER_POST} times`
       )
     }
-    throw e
+    return null
+  } catch (e) {
+    if (e instanceof WantedConflict) {
+      throw e
+    }
+    return asConflict(
+      e, "you already have a live response to this post — edit or withdraw it instead"
+    )
   }
 }
 
@@ -535,6 +682,11 @@ export const listResponsesForSeller = async (
  * `status = 'ACTIVE'` is in the predicate as well as `seller_id`: once a buyer
  * has accepted or declined, the text they answered must not change underneath
  * them.
+ *
+ * The EXISTS term says the same thing about the POST: closing a want freezes the
+ * responses to it. Without it a seller could keep moving their price on a post
+ * marked FULFILLED weeks ago, and the board's supply intelligence would describe
+ * offers against a want nobody is still making.
  */
 export const updateResponseForSeller = async (
   sql: SqlRunner,
@@ -571,6 +723,10 @@ export const updateResponseForSeller = async (
             offered_amount_minor = :amount, offered_currency_code = :currency,
             available_quantity = :qty, updated_at = now()
       WHERE id = :id AND seller_id = :s AND status = 'ACTIVE'
+        AND EXISTS (
+          SELECT 1 FROM ubid_wanted_post p
+           WHERE p.id = ubid_wanted_response.post_id AND p.status = 'OPEN'
+        )
       RETURNING *`,
     {
       id, s: seller_id.trim(), msg: merged.message, offer: merged.offer_id,
@@ -581,7 +737,10 @@ export const updateResponseForSeller = async (
   return rows[0] ?? null
 }
 
-/** The seller's own retraction. Scoped the same way, for the same reason. */
+/**
+ * The seller's own retraction. Scoped the same way, and frozen the same way: a
+ * closed post's responses are the record of what was offered while it was open.
+ */
 export const withdrawResponseForSeller = async (
   sql: SqlRunner,
   seller_id: string,
@@ -594,6 +753,10 @@ export const withdrawResponseForSeller = async (
     `UPDATE ubid_wanted_response
         SET status = 'WITHDRAWN', withdrawn_at = now(), updated_at = now()
       WHERE id = :id AND seller_id = :s AND status = 'ACTIVE'
+        AND EXISTS (
+          SELECT 1 FROM ubid_wanted_post p
+           WHERE p.id = ubid_wanted_response.post_id AND p.status = 'OPEN'
+        )
       RETURNING *`,
     { id, s: seller_id.trim() }
   )

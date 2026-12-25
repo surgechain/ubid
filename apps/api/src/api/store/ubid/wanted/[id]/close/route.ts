@@ -20,8 +20,18 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
     return res.status(401).json({ message: "Sign in to close your post." })
   }
   const sql = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
-  const body = (req.body ?? {}) as { outcome?: string }
-  const outcome = body.outcome === "FULFILLED" ? "FULFILLED" : "CLOSED"
+  const body = (req.body ?? {}) as { outcome?: unknown }
+  // ⛔ Not coerced. Mapping anything that is not exactly "FULFILLED" to CLOSED
+  // silently undercounts the one metric D-1 is judged on: the first UI that
+  // sends "fulfilled" would report every success as a plain close.
+  const outcome = body.outcome === undefined || body.outcome === null
+    ? "CLOSED"
+    : body.outcome
+  if (outcome !== "CLOSED" && outcome !== "FULFILLED") {
+    return res.status(400).json({
+      message: "outcome must be CLOSED or FULFILLED", fields: ["outcome"],
+    })
+  }
 
   try {
     const closed = await closePostForCustomer(sql, customerId, req.params.id, outcome)

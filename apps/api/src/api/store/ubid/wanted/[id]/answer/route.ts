@@ -45,7 +45,9 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
   }
 
   try {
-    const answered = await answerResponseForBuyer(sql, customerId, responseId, body.answer)
+    const answered = await answerResponseForBuyer(
+      sql, customerId, post.id, responseId, body.answer
+    )
     if (!answered) {
       return res.status(404).json({ message: "no live response of yours with that id" })
     }

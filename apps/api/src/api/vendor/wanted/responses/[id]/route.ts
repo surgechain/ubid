@@ -76,7 +76,8 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!withdrawn) {
     return res.status(404).json({ message: "no live response of yours with that id" })
   }
-  // Withdrawn, not deleted: the buyer may already have read it, and the board's
-  // supply intelligence is worth less if retracted answers vanish from it.
+  // Withdrawn, not deleted: `responsesForBuyer` stops returning it, so the
+  // buyer's inbox is clean, while the row stays for the board's supply
+  // intelligence and for the per-post cap, which counts every attempt.
   res.json({ wanted_response: responseView(withdrawn) })
 }

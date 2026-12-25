@@ -8,6 +8,22 @@
  *
  * Every isolation test has a positive control beside it. A scoping test that
  * passes because nothing works at all proves nothing.
+ *
+ * 🔒 HOW THE PRIVACY CLAIM IS TESTED, after it turned out not to be.
+ *
+ * The claim is "the browse query NAMES its columns", and it used to be checked
+ * with `expect(keys).not.toContain("customer_id")` against the MAPPED view.
+ * `publicPostView` builds a fixed object, so that assertion passes even with
+ * `PUBLIC_POST_COLUMNS = 'p.*'` — the exact regression the design warns about —
+ * and it passes for a column renamed `buyer_id` or `n_responses` too. A name
+ * blacklist tests the renderer, not the query.
+ *
+ * So the seller-facing reads here run through `recording()`, which keeps every
+ * statement and every RAW ROW the database returned, before any mapping. Two
+ * things are then asserted about the rows themselves: the column set is exactly
+ * the seller-safe list, and no byte of a rival's row — their id, their message,
+ * their price — nor the buyer's id appears anywhere in what the database
+ * actually handed back.
  */
 
 import { Client } from "pg"
@@ -17,11 +33,16 @@ import path from "path"
 import {
   answerResponseForBuyer, browseOpenPosts, closePostForCustomer, createPost,
   createResponse, listPostsForCustomer, listResponsesForSeller, myResponseToPost,
-  openPostForSeller, postForCustomer, responseForSeller, responsesForBuyer,
+  openPostForSeller, postForCustomer, removePostByOperator,
+  removeResponseByOperator, responseForSeller, responsesForBuyer,
   updatePostForCustomer, updateResponseForSeller, WantedConflict,
   withdrawResponseForSeller,
 } from "../repo"
-import { WantedRejected, minorUnits } from "../validate"
+import {
+  MAX_OPEN_POSTS_PER_CUSTOMER, MAX_POSTS_PER_HOUR_PER_CUSTOMER,
+  MAX_RESPONSES_PER_SELLER_PER_POST, MINOR_UNITS_MAX, QUANTITY_MAX,
+  WantedRejected, minorUnits,
+} from "../validate"
 import { describeIntent, intentForNewResponse, intentsForNewPost } from "../notify"
 import type { SqlRunner } from "../types"
 
@@ -53,6 +74,33 @@ const sql: SqlRunner = {
   },
 }
 
+/**
+ * A runner that keeps the raw rows, so a test can assert on what the DATABASE
+ * returned rather than on what the mapper chose to copy out of it.
+ */
+interface RawCall {
+  text: string
+  rows: Record<string, unknown>[]
+}
+
+const recording = (log: RawCall[]): SqlRunner => ({
+  raw: async <R = Record<string, unknown>>(
+    text: string,
+    binds: Record<string, unknown> = {}
+  ) => {
+    const result = await sql.raw<R>(text, binds)
+    log.push({ text, rows: result.rows as unknown as Record<string, unknown>[] })
+    return result
+  },
+})
+
+/** Exactly what a seller may see of a post. Widen the query and this list lies. */
+const SELLER_SAFE_POST_COLUMNS = [
+  "budget_amount_minor", "budget_currency_code", "category_id", "created_at",
+  "department_id", "description", "id", "quantity", "status", "title",
+  "you_responded",
+]
+
 const BUYER_A = "cus_a"
 const BUYER_B = "cus_b"
 const SELLER_A = "sel_a"
@@ -71,9 +119,12 @@ beforeAll(async () => {
   await admin.end()
   client = conn(DB)
   await client.connect()
-  await client.query(
-    fs.readFileSync(path.join(MIGRATIONS, "2026-12-25-ubid-wanted.sql"), "utf8")
-  )
+  for (const file of [
+    "2026-12-25-ubid-wanted.sql",
+    "2026-12-25-ubid-wanted-moderation.sql",
+  ]) {
+    await client.query(fs.readFileSync(path.join(MIGRATIONS, file), "utf8"))
+  }
   // `product_category` is Medusa's and is not created by any ops/ migration.
   // The taxonomy check reads it, so the shape it depends on is declared here —
   // only the columns that check touches.
@@ -215,7 +266,7 @@ describe("✅ a seller can browse and respond", () => {
     const seen = await responsesForBuyer(sql, BUYER_A, post.id)
     expect(seen).toHaveLength(2)
 
-    const answered = await answerResponseForBuyer(sql, BUYER_A, a!.id, "ACCEPTED")
+    const answered = await answerResponseForBuyer(sql, BUYER_A, post.id, a!.id, "ACCEPTED")
     expect(answered?.status).toBe("ACCEPTED")
     expect(answered?.answered_at).not.toBeNull()
     // An answered response is frozen: the buyer must not find that the price
@@ -267,7 +318,8 @@ describe("🔒 a buyer may only read, edit and close their OWN posts", () => {
     const mine = await createPost(sql, BUYER_A, A_WANT)
     const response = await createResponse(sql, SELLER_A, mine.id, { message: "Have it" })
 
-    expect(await answerResponseForBuyer(sql, BUYER_B, response!.id, "ACCEPTED")).toBeNull()
+    expect(await answerResponseForBuyer(sql, BUYER_B, mine.id, response!.id, "ACCEPTED"))
+      .toBeNull()
     expect((await responseForSeller(sql, SELLER_A, response!.id))?.status).toBe("ACTIVE")
   })
 
@@ -340,20 +392,60 @@ describe("🔒 a seller may only edit their OWN response, and sees no rival's", 
     expect(b.id).not.toBe(a.id)
   })
 
-  it("🔑 the board exposes neither the buyer's identity nor any rival signal", async () => {
+  it("🔑 the board SELECTS exactly the seller-safe columns — not p.*", async () => {
     await twoResponses()
-    const board = await browseOpenPosts(sql, SELLER_A)
+    const calls: RawCall[] = []
+    const board = await browseOpenPosts(recording(calls), SELLER_A)
     expect(board).toHaveLength(1)
-
-    const keys = Object.keys(board[0])
-    expect(keys).not.toContain("customer_id")
-    // Not even an anonymous total: a count tells a seller how hard to undercut.
-    expect(keys).not.toContain("response_count")
-    expect(keys).not.toContain("lowest_offer_minor")
     expect(board[0].you_responded).toBe(true)
 
-    const single = await openPostForSeller(sql, SELLER_A, board[0].id)
-    expect(Object.keys(single ?? {})).not.toContain("customer_id")
+    // 🔒 The raw row, before `publicPostView` copies fields out of it. An
+    // assertion on the mapped object cannot fail, whatever the query selects.
+    const rawBoard = calls.find((c) => c.text.includes("FROM ubid_wanted_post p"))
+    expect(rawBoard?.rows).toHaveLength(1)
+    expect(Object.keys(rawBoard!.rows[0]).sort()).toEqual(SELLER_SAFE_POST_COLUMNS)
+
+    const single: RawCall[] = []
+    await openPostForSeller(recording(single), SELLER_A, board[0].id)
+    expect(Object.keys(single[0].rows[0]).sort()).toEqual(SELLER_SAFE_POST_COLUMNS)
+  })
+
+  it("🔑 no byte of a rival's row reaches a seller through ANY read", async () => {
+    const { post, a } = await twoResponses()
+    // What SELLER_B must never see, in the three forms it could arrive in.
+    const rivalSecrets = [SELLER_A, "Mine, ₱1,799", "179900", a.id, BUYER_A]
+
+    const calls: RawCall[] = []
+    const spy = recording(calls)
+    await browseOpenPosts(spy, SELLER_B)
+    await openPostForSeller(spy, SELLER_B, post.id)
+    await myResponseToPost(spy, SELLER_B, post.id)
+    await responseForSeller(spy, SELLER_B, a.id)
+    await listResponsesForSeller(spy, SELLER_B)
+
+    // Every row the database returned for SELLER_B, serialised whole: a leak
+    // through a renamed column or a widened SELECT shows up here too.
+    const returned = JSON.stringify(calls.map((c) => c.rows))
+    for (const secret of rivalSecrets) {
+      expect(returned).not.toContain(secret)
+    }
+    // Positive control: the same serialisation for the BUYER contains both.
+    const buyerCalls: RawCall[] = []
+    await responsesForBuyer(recording(buyerCalls), BUYER_A, post.id)
+    const buyerSaw = JSON.stringify(buyerCalls.map((c) => c.rows))
+    expect(buyerSaw).toContain(SELLER_A)
+    expect(buyerSaw).toContain(SELLER_B)
+  })
+
+  it("🔑 a rival's `myResponseToPost` is their own or nothing", async () => {
+    const { post, a, b } = await twoResponses()
+    expect((await myResponseToPost(sql, SELLER_A, post.id))?.id).toBe(a.id)
+    expect((await myResponseToPost(sql, SELLER_B, post.id))?.id).toBe(b.id)
+    await withdrawResponseForSeller(sql, SELLER_B, b.id)
+    // B withdrew; the slot is empty for B and still full for A. B never learns
+    // that A is there.
+    expect(await myResponseToPost(sql, SELLER_B, post.id)).toBeNull()
+    expect((await myResponseToPost(sql, SELLER_A, post.id))?.id).toBe(a.id)
   })
 
   it("you_responded is per-seller, never the post's response state", async () => {
@@ -507,5 +599,383 @@ describe("🔌 the notification seam describes, and sends nothing", () => {
     // not exist, so the honest answer is an empty list rather than a guess.
     expect(intentsForNewPost(post)).toEqual([])
     expect(describeIntent(intent)).toContain("NOT SENT")
+  })
+})
+
+/* ── ⛔ the harassment loop and the volume caps ─────────────────────────── */
+
+describe("⛔ abuse has a bound and a remedy, not just a unique index", () => {
+  it("🔑 respond → declined → respond is BOUNDED, counting every status", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+
+    // The loop the one-live-response index does not stop: the buyer declines,
+    // the ACTIVE slot frees, and the seller answers again.
+    for (let attempt = 1; attempt <= MAX_RESPONSES_PER_SELLER_PER_POST; attempt++) {
+      const again = await createResponse(sql, SELLER_A, post.id, {
+        message: `Attempt ${attempt}`,
+      })
+      expect(again).not.toBeNull()
+      expect(
+        await answerResponseForBuyer(sql, BUYER_A, post.id, again!.id, "DECLINED")
+      ).not.toBeNull()
+    }
+
+    await expect(createResponse(sql, SELLER_A, post.id, { message: "Again" }))
+      .rejects.toThrow(WantedConflict)
+    const { rows } = await sql.raw<{ c: number }>(
+      `SELECT count(*)::int c FROM ubid_wanted_response WHERE seller_id = 'sel_a'`
+    )
+    expect(rows[0].c).toBe(MAX_RESPONSES_PER_SELLER_PER_POST)
+    // A rival is unaffected: the cap is per seller, not per post.
+    expect(await createResponse(sql, SELLER_B, post.id, { message: "Mine" }))
+      .not.toBeNull()
+  })
+
+  it("🔑 withdrawing does not refund an attempt", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    for (let attempt = 1; attempt <= MAX_RESPONSES_PER_SELLER_PER_POST; attempt++) {
+      const made = await createResponse(sql, SELLER_A, post.id, { message: `n${attempt}` })
+      await withdrawResponseForSeller(sql, SELLER_A, made!.id)
+    }
+    await expect(createResponse(sql, SELLER_A, post.id, { message: "once more" }))
+      .rejects.toThrow(/already answered this post/)
+  })
+
+  it("🔑 the response cap also holds against raw SQL, in one batched statement", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    // A BEFORE-row trigger would let every row of this statement see a count of
+    // zero. The cap is AFTER-row for exactly that reason.
+    await expect(client.query(
+      `INSERT INTO ubid_wanted_response
+         (id, post_id, seller_id, message, status, answered_at)
+       SELECT 'ubwr_bulk_' || g, $1, 'sel_a', 'flood', 'DECLINED', now()
+         FROM generate_series(1, 4) g`,
+      [post.id]
+    )).rejects.toThrow(/ubid_wr_per_post_cap/)
+    expect(await responsesForBuyer(sql, BUYER_A, post.id)).toEqual([])
+  })
+
+  it("🔑 a buyer may hold only so many OPEN posts at once", async () => {
+    for (let n = 0; n < MAX_OPEN_POSTS_PER_CUSTOMER; n++) {
+      await createPost(sql, BUYER_A, { ...A_WANT, title: `Want number ${n}` })
+    }
+    await expect(createPost(sql, BUYER_A, { ...A_WANT, title: "One too many" }))
+      .rejects.toThrow(WantedConflict)
+    // Another buyer is unaffected, and closing one frees the slot: a cap, not a
+    // lifetime quota.
+    expect(await createPost(sql, BUYER_B, A_WANT)).not.toBeNull()
+    const mine = await listPostsForCustomer(sql, BUYER_A, { limit: 200 })
+    await closePostForCustomer(sql, BUYER_A, mine[0].id, "FULFILLED")
+    expect(await createPost(sql, BUYER_A, { ...A_WANT, title: "Room again" }))
+      .not.toBeNull()
+  })
+
+  it("🔑 the open-post cap also holds against raw SQL, in one batched statement", async () => {
+    await expect(client.query(
+      `INSERT INTO ubid_wanted_post (id, customer_id, title)
+       SELECT 'ubwp_bulk_' || g, 'cus_a', 'flood' FROM generate_series(1, 11) g`
+    )).rejects.toThrow(/ubid_wp_open_cap/)
+    expect(await listPostsForCustomer(sql, BUYER_A)).toEqual([])
+  })
+
+  it("🔑 closing and reposting is rate-limited, so the board cannot be churned", async () => {
+    await client.query(
+      `INSERT INTO ubid_wanted_post (id, customer_id, title, status, closed_at)
+       SELECT 'ubwp_hist_' || g, 'cus_a', 'done', 'CLOSED', now()
+         FROM generate_series(1, ${MAX_POSTS_PER_HOUR_PER_CUSTOMER}) g`
+    )
+    // No open post at all, so the open cap is not what refuses this.
+    expect(await listPostsForCustomer(sql, BUYER_A, { status: "OPEN" })).toEqual([])
+    await expect(createPost(sql, BUYER_A, A_WANT)).rejects.toThrow(/per hour/)
+  })
+
+  it("🔑 an operator can take a post down without psql", async () => {
+    const post = await createPost(sql, BUYER_A, {
+      ...A_WANT, title: "Call 0917 for cheap iPhones",
+    })
+    await createResponse(sql, SELLER_A, post.id, { message: "reported" })
+
+    const removed = await removePostByOperator(sql, post.id, "off-platform solicitation")
+    expect(removed?.status).toBe("REMOVED")
+    expect(removed?.removed_at).not.toBeNull()
+    expect(removed?.removed_reason).toBe("off-platform solicitation")
+
+    // Gone marketplace-wide, and terminal in both directions.
+    expect(await browseOpenPosts(sql, SELLER_A)).toEqual([])
+    expect(await openPostForSeller(sql, SELLER_A, post.id)).toBeNull()
+    expect(await createResponse(sql, SELLER_B, post.id, { message: "hello" })).toBeNull()
+    expect(await updatePostForCustomer(sql, BUYER_A, post.id, { title: "Back" })).toBeNull()
+    expect(await closePostForCustomer(sql, BUYER_A, post.id, "FULFILLED")).toBeNull()
+    expect(await removePostByOperator(sql, post.id, "again")).toBeNull()
+    // The buyer still sees their own row, and can see why it went.
+    expect((await postForCustomer(sql, BUYER_A, post.id))?.status).toBe("REMOVED")
+  })
+
+  it("🔑 an operator can take one response down, and the buyer stops seeing it", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    const abusive = await createResponse(sql, SELLER_A, post.id, {
+      message: "wire me the money at 0917",
+    })
+    await createResponse(sql, SELLER_B, post.id, { message: "Legitimate offer" })
+
+    const removed = await removeResponseByOperator(sql, abusive!.id, "phishing")
+    expect(removed?.status).toBe("REMOVED")
+    const seen = await responsesForBuyer(sql, BUYER_A, post.id)
+    expect(seen).toHaveLength(1)
+    expect(seen[0].seller_id).toBe(SELLER_B)
+    // The seller keeps their own row — and cannot edit it back to life.
+    expect((await responseForSeller(sql, SELLER_A, abusive!.id))?.status).toBe("REMOVED")
+    expect(await updateResponseForSeller(sql, SELLER_A, abusive!.id, { message: "again" }))
+      .toBeNull()
+    expect(
+      await answerResponseForBuyer(sql, BUYER_A, post.id, abusive!.id, "ACCEPTED")
+    ).toBeNull()
+  })
+
+  it("an unrecognised outcome is refused, not quietly counted as CLOSED", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    // "fulfilled" from the first UI that sends lowercase used to become CLOSED,
+    // which undercounts the one metric D-1 is judged on.
+    for (const outcome of ["fulfilled", "FULFILLED ", "DONE"]) {
+      await expect(
+        closePostForCustomer(sql, BUYER_A, post.id, outcome as "CLOSED" | "FULFILLED")
+      ).rejects.toThrow(WantedRejected)
+    }
+    expect((await postForCustomer(sql, BUYER_A, post.id))?.status).toBe("OPEN")
+  })
+
+  it("a takedown without a reason is refused, because nobody could review it", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    await expect(removePostByOperator(sql, post.id, "  ")).rejects.toThrow(WantedRejected)
+    expect((await postForCustomer(sql, BUYER_A, post.id))?.status).toBe("OPEN")
+  })
+})
+
+/* ── 🔒 closing a post freezes everything hanging off it ────────────────── */
+
+describe("🔒 a closed post freezes its responses", () => {
+  const closedWithResponse = async (outcome: "CLOSED" | "FULFILLED") => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    const response = await createResponse(sql, SELLER_A, post.id, {
+      message: "Have it", offered_amount_minor: 179900, offered_currency_code: "php",
+    })
+    await closePostForCustomer(sql, BUYER_A, post.id, outcome)
+    return { post, response: response! }
+  }
+
+  it("🔑 a seller cannot move their price on a FULFILLED post", async () => {
+    const { response } = await closedWithResponse("FULFILLED")
+    expect(await updateResponseForSeller(sql, SELLER_A, response.id, {
+      offered_amount_minor: 1, offered_currency_code: "php",
+    })).toBeNull()
+    expect(Number((await responseForSeller(sql, SELLER_A, response.id))?.offered_amount_minor))
+      .toBe(179900)
+  })
+
+  it("🔑 a seller cannot withdraw from a closed post", async () => {
+    const { response } = await closedWithResponse("CLOSED")
+    expect(await withdrawResponseForSeller(sql, SELLER_A, response.id)).toBeNull()
+    expect((await responseForSeller(sql, SELLER_A, response.id))?.status).toBe("ACTIVE")
+  })
+
+  it("🔑 a buyer cannot ACCEPT on a post they already closed", async () => {
+    const { post, response } = await closedWithResponse("CLOSED")
+    expect(
+      await answerResponseForBuyer(sql, BUYER_A, post.id, response.id, "ACCEPTED")
+    ).toBeNull()
+    expect((await responseForSeller(sql, SELLER_A, response.id))?.status).toBe("ACTIVE")
+  })
+
+  it("positive control: all three work while the post is OPEN", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    const first = await createResponse(sql, SELLER_A, post.id, { message: "one" })
+    expect(await updateResponseForSeller(sql, SELLER_A, first!.id, { message: "two" }))
+      .not.toBeNull()
+    expect(await withdrawResponseForSeller(sql, SELLER_A, first!.id)).not.toBeNull()
+    const second = await createResponse(sql, SELLER_A, post.id, { message: "three" })
+    expect(
+      await answerResponseForBuyer(sql, BUYER_A, post.id, second!.id, "ACCEPTED")
+    ).not.toBeNull()
+  })
+
+  it("🔑 an answer names the response AND the post it was given on", async () => {
+    const one = await createPost(sql, BUYER_A, { ...A_WANT, title: "Charger" })
+    const two = await createPost(sql, BUYER_A, { ...A_WANT, title: "Tripod" })
+    const onTwo = await createResponse(sql, SELLER_A, two.id, { message: "For the tripod" })
+
+    // Both posts are this buyer's, so ownership alone does not refuse it. The
+    // F-18 intent would otherwise be built from the wrong want.
+    expect(
+      await answerResponseForBuyer(sql, BUYER_A, one.id, onTwo!.id, "ACCEPTED")
+    ).toBeNull()
+    expect(
+      await answerResponseForBuyer(sql, BUYER_A, two.id, onTwo!.id, "ACCEPTED")
+    ).not.toBeNull()
+  })
+})
+
+/* ── 🔑 the upper bound on money and quantity ──────────────────────────── */
+
+describe("🔑 a figure too large is refused, never rounded or passed to pg", () => {
+  const budget = (amount: unknown) => createPost(sql, BUYER_A, {
+    ...A_WANT,
+    budget_amount_minor: amount as number,
+    budget_currency_code: "php",
+  })
+
+  it("refuses amounts pg cannot store and amounts JS cannot represent", async () => {
+    // 1e300 and 2**63 reached the column as "out of range for type bigint" — a
+    // 500 for a typo.
+    await expect(budget(1e300)).rejects.toThrow(/not a chargeable amount/)
+    await expect(budget(2 ** 63)).rejects.toThrow(/not a chargeable amount/)
+    // 🔑 The silent one: this arrives in JS as …992, a figure nobody typed.
+    await expect(budget(9007199254740993)).rejects.toThrow(/not a chargeable amount/)
+    await expect(budget(-1)).rejects.toThrow(/greater than zero/)
+    expect(await listPostsForCustomer(sql, BUYER_A)).toEqual([])
+  })
+
+  it("has an explicit ceiling, and stores the figure at it exactly", async () => {
+    await expect(budget(MINOR_UNITS_MAX + 1)).rejects.toThrow(/must not exceed/)
+    const post = await budget(MINOR_UNITS_MAX)
+    expect(Number(post.budget_amount_minor)).toBe(MINOR_UNITS_MAX)
+    expect(minorUnits(String(MINOR_UNITS_MAX), "x")).toBe(MINOR_UNITS_MAX)
+  })
+
+  it("refuses a non-number rather than coercing it into a quantity", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    const quantity = (value: unknown) =>
+      createResponse(sql, SELLER_A, post.id, {
+        message: "Have it", available_quantity: value as number,
+      })
+    // `Number(true)` is 1 and `Number([7])` is 7 — quantities the seller never
+    // sent, and the shape a JSON body can arrive in.
+    await expect(quantity(true)).rejects.toThrow(/whole number/)
+    await expect(quantity([7])).rejects.toThrow(/whole number/)
+    await expect(quantity({})).rejects.toThrow(/whole number/)
+    // Uncapped, this was pg's "integer out of range": another 500.
+    await expect(quantity(2147483648)).rejects.toThrow(/must not exceed/)
+    await expect(quantity(QUANTITY_MAX + 1)).rejects.toThrow(/must not exceed/)
+    expect((await quantity(QUANTITY_MAX))?.available_quantity).toBe(QUANTITY_MAX)
+  })
+
+  it("refuses the same shapes on the post's own quantity", async () => {
+    await expect(createPost(sql, BUYER_A, { ...A_WANT, quantity: true as unknown as number }))
+      .rejects.toThrow(/whole number/)
+    await expect(createPost(sql, BUYER_A, { ...A_WANT, quantity: 1e300 }))
+      .rejects.toThrow(/whole number/)
+  })
+
+  it("refuses a currency code that is not three letters", async () => {
+    const bad = (code: string) => createPost(sql, BUYER_A, {
+      ...A_WANT, budget_amount_minor: 1000, budget_currency_code: code,
+    })
+    for (const code of ["ph ", "PH", "PHPP", "12$", "p h"]) {
+      await expect(bad(code)).rejects.toThrow(/three-letter currency code/)
+    }
+    // And the DDL now agrees: 'ph ' is lowercase and three characters long, so
+    // the original `length(…) = 3` check accepted it.
+    await expect(client.query(
+      `INSERT INTO ubid_wanted_post (id, customer_id, title, budget_amount_minor, budget_currency_code)
+       VALUES ('p_pad', 'cus_a', 'x', 1000, 'ph ')`
+    )).rejects.toThrow(/ubid_wp_currency_lower_ck/)
+  })
+})
+
+/* ── 🔑 the response table's own DDL ───────────────────────────────────── */
+
+describe("🔑 the response table refuses the collapsed states too", () => {
+  const insert = async (columns: string, values: string) => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    return client.query(
+      `INSERT INTO ubid_wanted_response (id, post_id, seller_id, ${columns})
+       VALUES ('ubwr_ddl', '${post.id}', 'sel_a', ${values})`
+    )
+  }
+
+  it("refuses a reply with neither words nor a price", async () => {
+    await expect(insert("message", "NULL")).rejects.toThrow(/ubid_wr_substance_ck/)
+    await expect(insert("message", "'   '")).rejects.toThrow(/ubid_wr_substance_ck/)
+  })
+
+  it("refuses half a price, a zero price and an upper-case code", async () => {
+    await expect(insert("offered_amount_minor", "1000"))
+      .rejects.toThrow(/ubid_wr_price_pair_ck/)
+    await expect(insert(
+      "message, offered_amount_minor, offered_currency_code", "'x', 0, 'php'"
+    )).rejects.toThrow(/ubid_wr_price_positive_ck/)
+    await expect(insert(
+      "message, offered_amount_minor, offered_currency_code", "'x', 1000, 'PHP'"
+    )).rejects.toThrow(/ubid_wr_currency_lower_ck/)
+  })
+
+  it("refuses a zero available quantity and an unknown status", async () => {
+    await expect(insert("message, available_quantity", "'x', 0"))
+      .rejects.toThrow(/ubid_wr_quantity_ck/)
+    await expect(insert("message, status", "'x', 'MAYBE'"))
+      .rejects.toThrow(/ubid_wr_status_ck/)
+  })
+
+  it("refuses a status and its timestamp drifting apart", async () => {
+    await expect(insert("message, status", "'x', 'WITHDRAWN'"))
+      .rejects.toThrow(/ubid_wr_withdrawn_ts_ck/)
+    await expect(insert("message, status", "'x', 'ACCEPTED'"))
+      .rejects.toThrow(/ubid_wr_answered_ts_ck/)
+    await expect(insert("message, status", "'x', 'REMOVED'"))
+      .rejects.toThrow(/ubid_wr_removed_ts_ck/)
+    await expect(insert("message, withdrawn_at", "'x', now()"))
+      .rejects.toThrow(/ubid_wr_withdrawn_ts_ck/)
+  })
+
+  it("a REMOVED row keeps the timestamp of the state it was removed from", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    const response = await createResponse(sql, SELLER_A, post.id, { message: "x" })
+    await answerResponseForBuyer(sql, BUYER_A, post.id, response!.id, "ACCEPTED")
+    const removed = await removeResponseByOperator(sql, response!.id, "abuse")
+    expect(removed?.status).toBe("REMOVED")
+    expect(removed?.answered_at).not.toBeNull()
+    expect(removed?.removed_at).not.toBeNull()
+  })
+
+  it("refuses text longer than the validator's own limits", async () => {
+    await expect(client.query(
+      `INSERT INTO ubid_wanted_post (id, customer_id, title)
+       VALUES ('p_long', 'cus_a', repeat('x', 141))`
+    )).rejects.toThrow(/ubid_wp_title_len_ck/)
+    await expect(client.query(
+      `INSERT INTO ubid_wanted_post (id, customer_id, title, description)
+       VALUES ('p_long2', 'cus_a', 'x', repeat('x', 2001))`
+    )).rejects.toThrow(/ubid_wp_description_len_ck/)
+    await expect(insert("message", "repeat('x', 2001)"))
+      .rejects.toThrow(/ubid_wr_message_len_ck/)
+  })
+})
+
+/* ── concurrency and re-running the migrations ─────────────────────────── */
+
+describe("the board under concurrent writes and a repeated migration", () => {
+  it("two simultaneous responses from one seller produce exactly one row", async () => {
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    const outcomes = await Promise.allSettled([
+      createResponse(sql, SELLER_A, post.id, { message: "race one" }),
+      createResponse(sql, SELLER_A, post.id, { message: "race two" }),
+    ])
+    expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1)
+    expect(outcomes.filter((o) => o.status === "rejected")).toHaveLength(1)
+    expect(await responsesForBuyer(sql, BUYER_A, post.id)).toHaveLength(1)
+  })
+
+  it("both migrations are idempotent", async () => {
+    for (const file of [
+      "2026-12-25-ubid-wanted.sql",
+      "2026-12-25-ubid-wanted-moderation.sql",
+    ]) {
+      await client.query(fs.readFileSync(path.join(MIGRATIONS, file), "utf8"))
+    }
+    // The board still works, and the caps still exist, after a re-run.
+    const post = await createPost(sql, BUYER_A, A_WANT)
+    expect(await createResponse(sql, SELLER_A, post.id, { message: "still here" }))
+      .not.toBeNull()
+    expect((await removePostByOperator(sql, post.id, "re-run check"))?.status)
+      .toBe("REMOVED")
   })
 })

@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
 import {
-  createPost, listPostsForCustomer, postView,
+  createPost, listPostsForCustomer, postView, WantedConflict,
 } from "../../../../lib/ubid-wanted/repo"
 import { WantedRejected } from "../../../../lib/ubid-wanted/validate"
 import type {
@@ -22,7 +22,7 @@ import type {
 const customerOf = (req: AuthenticatedMedusaRequest): string | null =>
   req.auth_context?.actor_id ?? null
 
-const STATUSES: WantedPostStatus[] = ["OPEN", "CLOSED", "FULFILLED"]
+const STATUSES: WantedPostStatus[] = ["OPEN", "CLOSED", "FULFILLED", "REMOVED"]
 
 const statusFilter = (value: unknown): WantedPostStatus | null => {
   if (typeof value !== "string") {
@@ -61,6 +61,11 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
     // and the consent model (D-6) does not exist. See lib/ubid-wanted/notify.ts.
     res.status(201).json({ wanted_post: postView(post) })
   } catch (e) {
+    if (e instanceof WantedConflict) {
+      // Over the open-post cap. 409 rather than 400: nothing in the body is
+      // wrong, and the buyer can fix it by closing a want they no longer have.
+      return res.status(409).json({ message: e.message })
+    }
     if (e instanceof WantedRejected) {
       // Naming the fields matters for the same reason it does on a pickup
       // address: a buyer told only "invalid" retypes the form and guesses.

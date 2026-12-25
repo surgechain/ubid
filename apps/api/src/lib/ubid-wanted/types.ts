@@ -6,14 +6,22 @@
  * distinction between "no budget" and "a budget of nothing" is the whole point.
  */
 
-export type WantedPostStatus = "OPEN" | "CLOSED" | "FULFILLED"
+/**
+ * REMOVED is an operator takedown (see the moderation migration). It is not a
+ * transition any buyer or seller can write, and it is terminal: every buyer
+ * write carries `status = 'OPEN'`, so a removed post cannot be reopened.
+ */
+export type WantedPostStatus = "OPEN" | "CLOSED" | "FULFILLED" | "REMOVED"
 
 /**
  * WITHDRAWN is the seller retracting; ACCEPTED and DECLINED are the buyer
  * answering. One writer per transition, which is why they are not one enum
  * value called "closed".
  */
-export type WantedResponseStatus = "ACTIVE" | "WITHDRAWN" | "ACCEPTED" | "DECLINED"
+export type WantedResponseStatus =
+  | "ACTIVE" | "WITHDRAWN" | "ACCEPTED" | "DECLINED"
+  /** An operator takedown. Hidden from the buyer's read, as WITHDRAWN is. */
+  | "REMOVED"
 
 /**
  * The narrow slice of a Knex connection this lane uses — the same shape the
@@ -40,6 +48,8 @@ export interface WantedPostRow {
   quantity: number
   status: WantedPostStatus
   closed_at: Date | string | null
+  removed_at: Date | string | null
+  removed_reason: string | null
   created_at: Date | string
   updated_at: Date | string
 }
@@ -58,6 +68,8 @@ export interface WantedResponseRow {
   status: WantedResponseStatus
   withdrawn_at: Date | string | null
   answered_at: Date | string | null
+  removed_at: Date | string | null
+  removed_reason: string | null
   created_at: Date | string
   updated_at: Date | string
 }
