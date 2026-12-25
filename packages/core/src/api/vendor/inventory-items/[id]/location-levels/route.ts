@@ -6,6 +6,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { createInventoryLevelsWorkflow } from "@medusajs/core-flows"
 import { HttpTypes } from "@mercurjs/types"
 
+import { validateSellerStockLocation } from "../../../stock-locations/helpers"
 import { refetchInventoryItem, validateSellerInventoryItem } from "../../helpers"
 import {
   VendorCreateInventoryLocationLevelType,
@@ -42,8 +43,15 @@ export const POST = async (
   res: MedusaResponse<HttpTypes.VendorInventoryItemResponse>
 ) => {
   const { id } = req.params
+  const sellerId = req.seller_context!.seller_id
 
-  await validateSellerInventoryItem(req.scope,  req.seller_context!.seller_id, id)
+  await validateSellerInventoryItem(req.scope, sellerId, id)
+
+  await validateSellerStockLocation(
+    req.scope,
+    sellerId,
+    req.validatedBody.location_id
+  )
 
   await createInventoryLevelsWorkflow(req.scope).run({
     input: {

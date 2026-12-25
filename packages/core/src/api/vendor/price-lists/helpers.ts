@@ -32,6 +32,38 @@ export const validateSellerPriceList = async (
   }
 }
 
+/**
+ * Batch items address prices by their own id, which carries no price-list scope:
+ * the parent check on `:id` says nothing about a row supplied in `update`/`delete`.
+ */
+export const validatePriceListPrices = async (
+  scope: MedusaContainer,
+  priceListId: string,
+  priceIds: string[]
+) => {
+  if (!priceIds.length) {
+    return
+  }
+
+  const query = scope.resolve(ContainerRegistrationKeys.QUERY)
+
+  const { data: prices } = await query.graph({
+    entity: "price",
+    filters: { id: priceIds, price_list_id: priceListId },
+    fields: ["id"],
+  })
+
+  const ownedIds = new Set(prices.map(({ id }) => id))
+  const missingId = priceIds.find((id) => !ownedIds.has(id))
+
+  if (missingId) {
+    throw new MedusaError(
+      MedusaError.Types.NOT_FOUND,
+      `Price with id: ${missingId} was not found`
+    )
+  }
+}
+
 export const fetchPriceList = async (
   id: string,
   scope: MedusaContainer,

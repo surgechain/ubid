@@ -35,6 +35,38 @@ export const validateSellerShippingOption = async (
   }
 }
 
+/**
+ * Rules are updated and deleted by their own id, which carries no option scope,
+ * so ownership of the option in the path says nothing about the rules supplied.
+ */
+export const validateShippingOptionRules = async (
+  scope: MedusaContainer,
+  shippingOptionId: string,
+  ruleIds: string[]
+) => {
+  if (!ruleIds.length) {
+    return
+  }
+
+  const query = scope.resolve(ContainerRegistrationKeys.QUERY)
+
+  const { data: rules } = await query.graph({
+    entity: "shipping_option_rule",
+    filters: { id: ruleIds, shipping_option_id: shippingOptionId },
+    fields: ["id"],
+  })
+
+  const ownedIds = new Set(rules.map(({ id }) => id))
+  const missingId = ruleIds.find((id) => !ownedIds.has(id))
+
+  if (missingId) {
+    throw new MedusaError(
+      MedusaError.Types.NOT_FOUND,
+      `Shipping option rule with id: ${missingId} was not found`
+    )
+  }
+}
+
 export const refetchShippingOption = async (
   scope: MedusaContainer,
   shippingOptionId: string,

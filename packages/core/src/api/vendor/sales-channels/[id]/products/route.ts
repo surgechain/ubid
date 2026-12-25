@@ -15,11 +15,10 @@ export const POST = async (
   const { id } = req.params
   const { add, remove } = req.validatedBody
 
-  await ensureSellerOwnsProducts(
-    req.scope,
-    req.seller_context!.seller_id,
-    add ?? []
-  )
+  await ensureSellerOwnsProducts(req.scope, req.seller_context!.seller_id, [
+    ...(add ?? []),
+    ...(remove ?? []),
+  ])
 
   await linkProductsToSalesChannelWorkflow(req.scope).run({
     input: {

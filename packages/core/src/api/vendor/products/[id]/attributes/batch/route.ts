@@ -6,6 +6,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ProductAttributeBatchInput, ProductChangeDTO } from "@mercurjs/types"
 
 import { productEditUpdateAttributesWorkflow } from "../../../../../../workflows/product-edit/workflows/product-edit-update-attributes"
+import { ensureSellerOwnsProduct } from "../../../helpers"
 
 export const POST = async (
   req: AuthenticatedMedusaRequest<ProductAttributeBatchInput>,
@@ -16,6 +17,8 @@ export const POST = async (
   const productId = req.params.id
 
   const { add, remove, update } = req.validatedBody
+
+  await ensureSellerOwnsProduct(req.scope, sellerId, [productId])
 
   const { result } = await productEditUpdateAttributesWorkflow(req.scope).run({
     input: { product_id: productId, created_by: sellerId, add, remove, update },

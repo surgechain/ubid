@@ -9,6 +9,7 @@ import {
 import { HttpTypes, ProductChangeDTO } from "@mercurjs/types"
 
 import { productEditUpdateVariantsWorkflow } from "../../../../../../workflows/product-edit/workflows/product-edit-update-variants"
+import { ensureSellerOwnsProductVariant } from "../../../helpers"
 import { VendorUpdateProductVariantType } from "../../../validators"
 
 export const GET = async (
@@ -46,6 +47,8 @@ export const POST = async (
 
   const update = req.validatedBody
 
+  await ensureSellerOwnsProductVariant(req.scope, sellerId, productId, variantId)
+
   const { result } = await productEditUpdateVariantsWorkflow(req.scope).run({
     input: {
       product_id: productId,
@@ -79,6 +82,8 @@ export const DELETE = async (
   const sellerId = req.seller_context!.seller_id
   const productId = req.params.id
   const variantId = req.params.variant_id
+
+  await ensureSellerOwnsProductVariant(req.scope, sellerId, productId, variantId)
 
   const { result } = await productEditUpdateVariantsWorkflow(req.scope).run({
     input: {

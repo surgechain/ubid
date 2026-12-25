@@ -11,12 +11,28 @@ export const getSellerOwnedProductIds = async (
 ): Promise<string[]> => {
   const query = scope.resolve(ContainerRegistrationKeys.QUERY)
 
+  // `created_by` records whoever authored the change, and for a product created
+  // through the vendor surface that is the MEMBER, not the seller. Matching the
+  // seller id alone makes every product authored by a member unowned: all 50
+  // products in this catalogue carry a `mem_` author, so a seller-only filter
+  // locks sellers out of their own products entirely.
+  const { data: members } = await query.graph({
+    entity: "seller_member",
+    fields: ["member_id"],
+    filters: { seller_id: sellerId },
+  })
+
+  const authors = [
+    sellerId,
+    ...members.map(({ member_id }) => member_id).filter((id): id is string => !!id),
+  ]
+
   const { data: actions } = await query.graph({
     entity: "product_change_action",
     fields: ["product_id"],
     filters: {
       action: ProductChangeActionType.PRODUCT_ADD,
-      product_change: { created_by: sellerId },
+      product_change: { created_by: authors },
     },
   })
 
@@ -92,6 +108,37 @@ export const ensureSellerOwnsProduct = async (
     throw new MedusaError(
       MedusaError.Types.NOT_FOUND,
       `Product with id ${missingProductId} was not found`
+    )
+  }
+}
+
+/**
+ * Variants are addressed by their own id, which carries no product scope — the
+ * pairing has to be re-established before the product's ownership check means
+ * anything for the variant being written.
+ */
+export const ensureSellerOwnsProductVariant = async (
+  scope: MedusaContainer,
+  sellerId: string,
+  productId: string,
+  variantId: string
+): Promise<void> => {
+  await ensureSellerOwnsProduct(scope, sellerId, [productId])
+
+  const query = scope.resolve(ContainerRegistrationKeys.QUERY)
+
+  const {
+    data: [variant],
+  } = await query.graph({
+    entity: "variant",
+    fields: ["id"],
+    filters: { id: variantId, product_id: productId },
+  })
+
+  if (!variant) {
+    throw new MedusaError(
+      MedusaError.Types.NOT_FOUND,
+      `Variant with id ${variantId} was not found`
     )
   }
 }

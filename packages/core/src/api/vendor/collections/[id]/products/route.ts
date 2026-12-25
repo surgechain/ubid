@@ -5,6 +5,7 @@ import {
   MedusaResponse,
 } from "@medusajs/framework/http"
 
+import { ensureSellerOwnsProduct } from "../../../products/helpers"
 import { refetchCollection } from "../../helpers"
 
 export const POST = async (
@@ -16,6 +17,11 @@ export const POST = async (
 ) => {
   const id = req.params.id
   const { add = [], remove = [] } = req.validatedBody
+
+  await ensureSellerOwnsProduct(req.scope, req.seller_context!.seller_id, [
+    ...add,
+    ...remove,
+  ])
 
   const workflow = batchLinkProductsToCollectionWorkflow(req.scope)
   await workflow.run({

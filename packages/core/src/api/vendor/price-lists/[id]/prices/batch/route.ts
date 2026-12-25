@@ -10,7 +10,10 @@ import { BatchMethodRequest } from "@medusajs/framework/types"
 import { batchPriceListPricesWorkflow } from "@medusajs/core-flows"
 import { HttpTypes } from "@mercurjs/types"
 
-import { validateSellerPriceList } from "../../../helpers"
+import {
+  validatePriceListPrices,
+  validateSellerPriceList,
+} from "../../../helpers"
 import { vendorPriceListPriceFields } from "../../../query-config"
 import {
   VendorCreatePriceListPriceType,
@@ -50,6 +53,11 @@ export const POST = async (
     update = [],
     delete: deletePriceIds = [],
   } = req.validatedBody
+
+  await validatePriceListPrices(req.scope, id, [
+    ...update.map(({ id: priceId }) => priceId),
+    ...deletePriceIds,
+  ])
 
   const workflow = batchPriceListPricesWorkflow(req.scope)
   const { result } = await workflow.run({

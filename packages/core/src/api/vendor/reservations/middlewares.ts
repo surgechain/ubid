@@ -15,6 +15,7 @@ import {
   MedusaError,
 } from "@medusajs/framework/utils"
 
+import { validateSellerStockLocation } from "../stock-locations/helpers"
 import { vendorReservationQueryConfig } from "./query-config"
 import {
   VendorCreateReservation,
@@ -184,6 +185,32 @@ const assertCreateReservationOwnership = async (
   }
 }
 
+// A reservation also names the stock location it draws from, and that id is
+// caller-supplied on both create and update — owning the inventory item says
+// nothing about the warehouse the stock is reserved in.
+const assertReservationLocationOwnership = async (
+  req: AuthenticatedMedusaRequest,
+  _res: MedusaResponse,
+  next: MedusaNextFunction
+) => {
+  try {
+    const locationId = (req.validatedBody as { location_id?: string })
+      ?.location_id
+
+    if (locationId) {
+      await validateSellerStockLocation(
+        req.scope,
+        req.seller_context!.seller_id,
+        locationId
+      )
+    }
+
+    return next()
+  } catch (error) {
+    return next(error)
+  }
+}
+
 export const vendorReservationsMiddlewares: MiddlewareRoute[] = [
   {
     method: ["GET"],
@@ -226,6 +253,7 @@ export const vendorReservationsMiddlewares: MiddlewareRoute[] = [
     middlewares: [
       validateAndTransformBody(VendorCreateReservation),
       assertCreateReservationOwnership,
+      assertReservationLocationOwnership,
       validateAndTransformQuery(
         VendorGetReservationParams,
         vendorReservationQueryConfig.retrieve
@@ -244,6 +272,7 @@ export const vendorReservationsMiddlewares: MiddlewareRoute[] = [
     middlewares: [
       validateAndTransformBody(VendorUpdateReservation),
       assertReservationOwnership,
+      assertReservationLocationOwnership,
       validateAndTransformQuery(
         VendorGetReservationParams,
         vendorReservationQueryConfig.retrieve

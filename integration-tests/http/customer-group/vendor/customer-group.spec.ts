@@ -271,10 +271,16 @@ medusaIntegrationTestRunner({
       describe("Customer detail groups + counts", () => {
         it("exposes the customer's groups and a per-group customer count", async () => {
           const link = appContainer.resolve(ContainerRegistrationKeys.LINK)
-          await link.create({
-            [MercurModules.SELLER]: { seller_id: seller1.id },
-            [Modules.CUSTOMER]: { customer_id: customer1.id },
-          })
+          await link.create([
+            {
+              [MercurModules.SELLER]: { seller_id: seller1.id },
+              [Modules.CUSTOMER]: { customer_id: customer1.id },
+            },
+            {
+              [MercurModules.SELLER]: { seller_id: seller1.id },
+              [Modules.CUSTOMER]: { customer_id: customer2.id },
+            },
+          ])
 
           const group = await createGroup(seller1Headers, "VIP")
           await api.post(
@@ -306,10 +312,18 @@ medusaIntegrationTestRunner({
         it("does not expose groups owned by other sellers", async () => {
           const link = appContainer.resolve(ContainerRegistrationKeys.LINK)
           // customer1 is known to both sellers
-          await link.create({
-            [MercurModules.SELLER]: { seller_id: seller1.id },
-            [Modules.CUSTOMER]: { customer_id: customer1.id },
-          })
+          await link.create([
+            {
+              [MercurModules.SELLER]: { seller_id: seller1.id },
+              [Modules.CUSTOMER]: { customer_id: customer1.id },
+            },
+            {
+              [MercurModules.SELLER]: {
+                seller_id: seller2Headers.headers["x-seller-id"],
+              },
+              [Modules.CUSTOMER]: { customer_id: customer1.id },
+            },
+          ])
 
           const ownGroup = await createGroup(seller1Headers, "Seller1 VIP")
           const otherGroup = await createGroup(seller2Headers, "Seller2 VIP")

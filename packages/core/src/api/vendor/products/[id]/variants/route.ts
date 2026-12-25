@@ -6,6 +6,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { HttpTypes, ProductChangeDTO } from "@mercurjs/types"
 
 import { productEditUpdateVariantsWorkflow } from "../../../../../workflows/product-edit/workflows/product-edit-update-variants"
+import { ensureSellerOwnsProduct } from "../../helpers"
 import { VendorAddProductVariantType } from "../../validators"
 
 export const GET = async (
@@ -39,6 +40,8 @@ export const POST = async (
   const productId = req.params.id
 
   const variant = req.validatedBody
+
+  await ensureSellerOwnsProduct(req.scope, sellerId, [productId])
 
   const { result } = await productEditUpdateVariantsWorkflow(req.scope).run({
     input: {
