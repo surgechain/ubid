@@ -5,19 +5,26 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 ## Money / trust
 - Invented FX: 1,112 PHP prices are exactly 56.0000x their USD source; must come from seller-set prices or a recorded FX rate with source and date.
 - A seller who edits a cloned 56x price and then runs a deal produces a "substantiated" discount off invented FX — the BASELINE guard does not catch a change away from a baseline.
-- Tax: 7 tax regions, 0 rates — no PH VAT charged on any order.
+- Tax: 7 tax regions, 0 rates — no PH VAT charged on any order. Mechanism built (`8a9072bd`); the rate, inclusive-vs-exclusive, TIN, registration status, statutory taxpayer and exempt treatment are all still unruled.
+- 🛑 Turning on ANY nonzero VAT rate breaks the ledger: upstream never rounds subtotal/tax_total to the centavo, so `toMinor` raises MoneyPrecisionError on most orders (PHP 99.99 @ 12% = 11.9988). Must be fixed before a rate is set.
+- Tax-inclusive pricing silently shrinks the commission base by 1/(1+rate), because `item.subtotal` is NET for inclusive lines.
+- An unconfigured tax region and a genuinely zero-rated one are indistinguishable — both yield empty tax lines.
 - Production commission rate is unruled; uBid earns 0% until it is set.
 
 ## Security
-- 14 upstream `packages/core` vendor routes let one seller write another seller's data (see docs/ubid/F-39-VENDOR-ROUTE-AUTHORIZATION-AUDIT.md); worst is `POST /vendor/inventory-items/location-levels/batch` with no ownership check at all.
-- `DELETE /vendor/products/:id` auto-confirms on a draft and hard-deletes another seller's product, bypassing review.
-- `POST /vendor/customer-groups/:id/customers` turns a cross-seller write into a PII read-back.
+- ~~14 upstream vendor routes let one seller write another seller's data~~ — all 14 closed (`6436894d`, `8f224fea`); integration specs for 11 of them are written but NOT yet run.
+- `ensureSellerOwnsProduct` passes on any `product_seller` row, which is the *sell allowlist*, not authorship — so an allowlisted seller could delete a product they did not author. Not exploitable today (`product_seller` has 0 rows).
+- `update[].id` passthrough on the inventory batch route is currently stopped only by a DB unique index, not by the authorization check.
+- A member may belong to two sellers; confirm the product-ownership fix cannot let one seller reach the other's products through a shared member.
 - `sellerIdFrom` falls back to the raw `x-seller-id` header; dead in production today, live if a route is ever exempted from the vendor middleware.
 - `ubid_variant_shipping` CHECK accepts NULL source_ref on SELLER rows, and seller_id NOT NULL still accepts ''.
 
 ## Shipping
-- F-31: `bookShipment` has no production caller; the Medusa provider's createFulfillment claims to delegate to it and does not.
-- F-31: nothing in production can set `serviceability = 'SERVICEABLE'`, so no seller could ever pass the origin gate even once it is wired.
+- ~~F-31: `bookShipment` has no production caller~~ — the provider now delegates (`aefef66d`).
+- ~~F-31: nothing can set `serviceability = 'SERVICEABLE'`~~ — a verification path exists, but it requires a connected carrier and so **verifies nothing until J&T credentials arrive**. No seller can be marked serviceable today.
+- `bookShipment` gates the origin but never calls `validateDestination` — a booking can reach a carrier with an unvalidated destination.
+- Medusa's address cannot carry a PH barangay or region at all (three levels vs four); both are read from address metadata, which is not a validated source of truth.
+- `validateDestination` requires a region while `Destination.region` is typed optional — any destination without one fails despite the type.
 - F-30: 0 of 250 live variants have weight or dimensions (they are NULL, not 0), so no honest carrier rate call is possible.
 - F-30: all 50 live products carry unsourced seed weights a backfill must not overwrite or trust.
 - F-33: every carrier interaction to date is the deterministic mock; no real shipment, delivery or return has ever existed.
@@ -44,3 +51,12 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - No uBid git remote on this machine; source survives only as the local bundle until it is copied off.
 - C-14's merchandising read layer is built and reachable from nothing — no route, no component, no scheduled sweeper.
 - Consent has no artefact anywhere (no column, no UI, no suppression list) and 0 phone numbers exist, so SMS/Viber has no addressee.
+
+## Found by review (2026-12-25)
+- A seller can raise a base price, publish a flash deal at the old price, and have the public surface advertise a discount that never existed: `substantiateDiscount` takes the 30-day maximum with NO duration requirement. Gating the strikethrough on PROMOTION (`e5d1f1ee`) narrowed this but did not close it — a deal is now exactly the case that may carry a "was".
+- Discount percentages drift DOWN by one in ~400 probed cases (`Math.floor(((was-now)/was)*100)` should be `Math.floor(((was-now)*100)/was)`). It never overstates, so it is honest-but-wrong.
+- `price.rules_count` must equal the live rule count or Medusa's cart silently never matches the price; C-14's reader does not check it, so a wrong value is visible to uBid and invisible to checkout.
+- `GET /store/ubid/prices` truncates at 50 offers with no signal, and a live product already has 48.
+- The merchandising sweeper and its detector are not atomic: with more than one cron worker, worker B reports a false defect for what A just demoted.
+- 98 soft-deleted offers still carry live price rows.
+- Every integration spec written by an agent but not yet run is coverage we do not have: 11 authorization routes, flash-deals vendor, and ph-booking-via-provider.
