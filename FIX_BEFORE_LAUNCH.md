@@ -169,3 +169,15 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 
 ## Scorecard on test faults (2026-12-25)
 Of the ten test failures resolved today, **six were faults in the TESTS, not the code**: the referral fixture predating its own link, the tax stub ignoring binds, three shipping fixtures missing measurements, two coupon refusals defeated by a defaulted parameter, and two group-buy tiers whose arithmetic contradicted their own comments. Only four were real code bugs. Worth remembering before treating a red test as proof of a broken feature — and equally, four dead features passed green tests, so a green one is not proof either.
+
+## Phase 6 — buyers can now see the engagement work (2026-12-25, build Owx2NgZdhzVwLdmp3ydqZ)
+- `/rewards`, `/rewards/spin`, `/rewards/check-in`, `/rewards/missions`, `/rewards/wallet` all serve 200, and the spin page renders its published odds to a buyer: 50 / 30 / 15 / 5 percent, totalling 100, including the "No prize this time" row.
+- Original styling intact: CSS 62,984 bytes (grew from 62,259 with the new components), logo 200, every existing route unchanged. The guard refused the post-build state before `storefront-deploy.sh` ran, exactly as designed.
+- Raw-IP test passed again: `http://155.117.40.122/` → 301 → `https://155.117.40.122/ph`, host preserved, no localhost leak.
+- 🚨 **The API had been running since 2026-12-17 — eight days.** Every API change made today was unreachable until it was restarted just now: F-27's 400, notifications, the F-30 measurement gate, the tax hook, and all the engagement routes. `GET /store/ubid/wheel` returned "Cannot GET" and the page honestly rendered "not available", which is why a 200 from the page proved nothing. **A route being committed is not a route being live** — check the service start time, not just the file.
+- The home-page "deals ending soon" shelf renders nothing, correctly: every `price_list` row in this database is soft-deleted, so there is no live deal in the window.
+- Scarcity returns all three badges as `null` for the probed offer, correctly: no low stock, no 24h sales, no live carts.
+
+## Phase 8 — buyer journey test is NOT passing (2026-12-25)
+- `integration-tests/http/journey/buyer-journey.spec.ts` is written (54 KB) with two new route shims, and stands at **10 of 19 passing**. The first failure is a corroborating row count — `cart_line_item_offer_offer` rows the spec expects after add-to-cart are not there — so the remaining nine cascade from it. Unresolved.
+- ⚠️ The agent that wrote it left **four polling wait-loops** running, each `until`-looping on `pgrep -fc jest`. Because every loop's own command line contains the word "jest", they counted each other and could never see the slot as free — a self-inflicted deadlock that kept the host at load ~3.9 and made the agent report "monitor armed" six times without ever delivering a result. Killed, and the agent stopped. **Lesson for future agent briefs: a wait-loop whose predicate matches its own command line never terminates.**
