@@ -139,3 +139,20 @@ the only item on this page that affects something already shipped.
 ⚖️ Also outstanding from elsewhere, repeated so it is in one place: PH consumer
 law for live auctions, and marketplace developer-agreement terms for the import
 tool.
+
+## Standing note — welcome wheel is ON for the demo (2026-12-25)
+
+`ubid_engagement_flag.welcome_wheel = true`, by owner decision, with **no timed
+window**. It is reachable to anyone who can open the storefront, and a win
+writes a real PHP credit row to the append-only reward ledger.
+
+⛔ **It must be OFF before any real-user launch.** The Philippine prize-promotion
+permit question (DTI sales-promotion permit for a game of chance) is still
+UNKNOWN and unreviewed. Turning it off is one statement and needs no deploy:
+
+```sql
+UPDATE ubid_engagement_flag SET enabled = false, updated_at = now() WHERE key = 'welcome_wheel';
+```
+
+No ledger row is ever deleted or edited to disable it — the flag gates the
+surface, the ledger stays as the record of what was granted.
