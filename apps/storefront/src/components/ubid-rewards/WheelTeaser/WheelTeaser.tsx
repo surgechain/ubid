@@ -1,7 +1,5 @@
-import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
-
 import { fetchWheel } from "../fetch"
-import { formatChance } from "../money"
+import { SpinWheel } from "../SpinWheel/SpinWheel"
 
 /**
  * The welcome wheel's entry point on the home page.
@@ -22,13 +20,16 @@ import { formatChance } from "../money"
  * rewards page and in the coupon wallet, which is where a finished spin belongs.
  * A band restating it here would be a second copy of a ledger row, free to drift.
  *
- * ⛔ "MOST LIKELY", NEVER "BEST". The published table carries a label, a chance
- * and a prize type — no amount — so this band cannot rank prizes by worth and
- * does not pretend to. It names the prize with the HIGHEST chance, which is the
- * opposite of the usual trick: leading with the rarest prize as if it were the
- * expected one. The chance of no prize sits in the same sentence, because
- * "win ₱50" with a 50% chance of nothing left unsaid is the specific thing this
- * wheel is built not to do.
+ * ⛔ NAMES NO PRIZE AT ALL. The band used to carry a paragraph naming one prize
+ * and two chances; the owner cut it, and a shorter band is also a safer one —
+ * the published table carries no amount, so no surface here could ever rank
+ * prizes by worth honestly. Every outcome and its chance is listed on one line
+ * by `OddsLine`, which is a layout of the full table, not a selection from it.
+ *
+ * ⛔ NO PAGE HOP. The control is rendered here, where the buyer already is. A
+ * link to a page that explains the wheel before letting anyone touch it was the
+ * thing the owner objected to, and it was never load-bearing: the odds travel
+ * with the control.
  *
  * ⛔ NOT A POPUP. It is a band in the page flow: a first-time visitor sees it
  * without anything being thrown over what they came for, and without a
@@ -43,7 +44,7 @@ export const WheelTeaser = async () => {
     return null
   }
 
-  const { odds, can_spin, signed_in } = wheel.data
+  const { can_spin, signed_in } = wheel.data
 
   // ⚠️ `can_spin` ALONE IS THE WRONG GATE. The route reports it false for an
   // anonymous reader too — a spin is per account — so gating on it by itself
@@ -54,52 +55,16 @@ export const WheelTeaser = async () => {
     return null
   }
 
-  const likeliest = odds
-    .filter((o) => o.prize_type !== "NOTHING")
-    .sort((a, b) => b.chance_percent - a.chance_percent)[0]
-  const nothing = odds.find((o) => o.prize_type === "NOTHING")
-
-  if (!likeliest) {
-    // Every outcome is "no prize". There is nothing to invite anyone to.
-    return null
-  }
-
   return (
     <section
       className="mx-auto w-full max-w-[1400px] px-4 py-6 lg:px-8"
       aria-labelledby="ubid-wheel-teaser-title"
       data-testid="wheel-teaser"
     >
-      <div className="flex flex-col gap-4 rounded-sm border bg-component p-6 md:flex-row md:items-center md:justify-between">
-        <div className="max-w-[62ch]">
-          <p className="label-sm mb-2 font-semibold uppercase tracking-[0.18em] text-accent">
-            Free · one spin per account
-          </p>
-          <h2 id="ubid-wheel-teaser-title" className="heading-md mb-2 text-primary">
-            Spin the welcome wheel
-          </h2>
-          {/* formatChance, not raw interpolation: the odds table on the
-              destination page renders the same numbers through it, and one
-              chance reading "70.0001%" here and "70%" there is two answers to
-              the same question. */}
-          <p className="label-md text-secondary">
-            No purchase needed, and buying something does not change your
-            chances. Most likely prize: {likeliest.label} at{" "}
-            {formatChance(likeliest.chance_percent)}
-            {nothing ? `, no prize at ${formatChance(nothing.chance_percent)}` : ""} —
-            uBid publishes every outcome before you spin and picks the result on
-            its own servers.
-          </p>
-        </div>
-
-        <LocalizedClientLink
-          href="/rewards/spin"
-          className="inline-flex h-12 shrink-0 items-center justify-center rounded-sm bg-action px-6 text-sm font-semibold uppercase text-action-on-primary transition-colors hover:bg-action-hover"
-          data-testid="wheel-teaser-cta"
-        >
-          See the odds &amp; spin
-        </LocalizedClientLink>
-      </div>
+      <h2 id="ubid-wheel-teaser-title" className="heading-md mb-3 text-primary">
+        Spin the welcome wheel
+      </h2>
+      <SpinWheel state={wheel.data} compact />
     </section>
   )
 }

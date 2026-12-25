@@ -52,11 +52,6 @@ export default async function SpinPage() {
   return (
     <main className="mx-auto w-full max-w-[900px] px-4 py-10 lg:px-8">
       <h1 className="heading-xl">Spin the wheel</h1>
-      <p className="mt-3 max-w-[70ch] text-lg text-secondary">
-        One spin per account, free. uBid publishes the odds for every outcome
-        before you spin, and picks the result on its own servers.
-      </p>
-
       <div className="mt-8">{body}</div>
     </main>
   )

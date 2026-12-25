@@ -16,6 +16,11 @@ import type { PublishedOdds } from "../types"
  *
  * The "nothing" outcome is listed like any other. A wheel that lists only its
  * prizes is advertising a 100% win rate.
+ *
+ * 🔑 THE TABLE IS THE EXPLANATION. The paragraph that used to sit above it was
+ * removed on the owner's instruction — a buyer does not need the mechanic
+ * narrated to them. What cannot be removed is the table itself: showing the
+ * chances before the spin is the whole basis on which this wheel is honest.
  */
 export const OddsTable = ({ odds }: { odds: PublishedOdds[] }) => {
   if (!odds.length) return null
@@ -27,13 +32,7 @@ export const OddsTable = ({ odds }: { odds: PublishedOdds[] }) => {
 
   return (
     <section className="mt-8" data-testid="wheel-odds">
-      <h2 className="heading-sm mb-1 text-primary">How it works</h2>
-      <p className="label-md mb-4 max-w-[70ch] text-secondary">
-        One spin per account. No purchase is needed and buying something does not
-        change your chances. These are the real odds &mdash; uBid picks the result
-        on its own servers using this exact table, and the result is recorded
-        before it is shown to you.
-      </p>
+      <h2 className="heading-sm mb-4 text-primary">Odds</h2>
 
       <div className="overflow-x-auto rounded-sm border bg-component">
         <table className="w-full border-collapse text-left">

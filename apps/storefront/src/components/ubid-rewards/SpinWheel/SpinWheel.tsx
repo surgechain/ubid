@@ -7,8 +7,8 @@ import { Button } from "@/components/atoms"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 import { spinWheelAction } from "../actions"
-import { formatMinor } from "../money"
-import type { SpinOutcome, WheelState } from "../types"
+import { formatChance, formatMinor } from "../money"
+import type { PublishedOdds, SpinOutcome, WheelState } from "../types"
 
 import { OddsTable } from "./OddsTable"
 
@@ -81,7 +81,18 @@ const refusalFor = (status: number, transport_error: string): Refusal => {
  * words, with no "so close", no adjacent prize named, and no second chance
  * offered. The odds table stays on screen underneath, unchanged.
  */
-export const SpinWheel = ({ state }: { state: WheelState }) => {
+export const SpinWheel = ({
+  state,
+  compact = false,
+}: {
+  state: WheelState
+  /**
+   * Compact renders the control where the buyer already is — on the home page —
+   * with the odds as one line instead of a table. The odds are still shown
+   * before the spin; only their layout changes, never whether they appear.
+   */
+  compact?: boolean
+}) => {
   const router = useRouter()
   // Seeded from the server's view of this period. A spin already taken is
   // rendered from the record, not from anything this session did.
@@ -127,19 +138,21 @@ export const SpinWheel = ({ state }: { state: WheelState }) => {
         <Outcome outcome={outcome} />
       ) : (
         <div className="rounded-sm border bg-component p-6" data-testid="spin-wheel-ready">
-          <h2 className="heading-sm mb-2 text-primary">
-            {mustSignIn
-              ? "Sign in to spin"
-              : canSpin
-                ? "You have one spin"
-                : "No spin available"}
-          </h2>
+          {compact ? null : (
+            <h2 className="heading-sm mb-2 text-primary">
+              {mustSignIn
+                ? "Sign in to spin"
+                : canSpin
+                  ? "You have one spin"
+                  : "No spin available"}
+            </h2>
+          )}
           <p className="label-md mb-5 max-w-[62ch] text-secondary">
             {mustSignIn
-              ? "The spin is one per account and free — no purchase, and buying something does not change your chances. The odds below are the real ones either way; they do not change when you sign in."
+              ? "Free, one per account."
               : canSpin
-                ? "uBid picks the result on its servers and records it before you see it. The odds below are the ones it uses."
-                : "This account has already used its spin. The result it drew is on your account and nothing further is owed."}
+                ? "Free, one per account."
+                : "This account has already used its spin."}
           </p>
 
           {/* Above the controls, not under them: the refusal names what to do
@@ -183,8 +196,27 @@ export const SpinWheel = ({ state }: { state: WheelState }) => {
         </div>
       )}
 
-      <OddsTable odds={state.odds} />
+      {compact ? <OddsLine odds={state.odds} /> : <OddsTable odds={state.odds} />}
     </div>
+  )
+}
+
+/**
+ * The published odds on one line, for the home page band.
+ *
+ * ⛔ EVERY OUTCOME IS LISTED, including "no prize", and the chances come from
+ * the same `formatChance` the full table uses. A compact layout is allowed to
+ * be shorter; it is not allowed to be a selection of the good outcomes.
+ */
+const OddsLine = ({ odds }: { odds: PublishedOdds[] }) => {
+  if (!odds.length) return null
+
+  return (
+    <p className="label-sm mt-4 text-secondary" data-testid="wheel-odds-line">
+      {odds
+        .map((o) => `${o.label} ${formatChance(o.chance_percent)}`)
+        .join(" · ")}
+    </p>
   )
 }
 
