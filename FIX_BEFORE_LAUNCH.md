@@ -24,7 +24,8 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - Storefront promises "quantity runs out" on deals; `price_list` has no quantity dimension.
 
 ## Buyer-facing breakage
-- F-27: add-to-cart returns 500 on an offer with no price in the cart currency, and switching an existing cart's region 500s the same way.
+- ~~F-27: add-to-cart and region-switch return 500 on an offer unpriced in the cart currency~~ — fixed (`8481a6a7`); the running API still serves the pre-fix build until it is restarted.
+- One live offer (`offer_01M1GV515BKA6RT0C6B1BTXMY3`) is priced eur+usd with no php, so it is unbuyable in the PH region; 98 more offer_id rules missing EUR belong to deleted offers.
 - Five storefront surfaces advertise mechanisms that do not exist (`/wanted`, `/price-drops`, `/live`, `/flash-deals`, `/make-an-offer`).
 - ~~Buyers receive nothing after ordering~~ — order confirmation built (`bef2259a`); still needs SENDGRID credentials and a sender domain before anything actually leaves the box.
 - The `notification` table has no `content` column, so what was sent is never persisted — there is no delivery audit trail to reconstruct.
