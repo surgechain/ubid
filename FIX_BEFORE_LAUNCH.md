@@ -186,3 +186,5 @@ Of the ten test failures resolved today, **six were faults in the TESTS, not the
 - 50 seeded products carry a weight with `source = UNSET` that no source stands behind — an import must neither trust nor silently overwrite it.
 - `integration-tests/.env.test` ships a password-less `DATABASE_URL`; any suite preferring it over `DB_PASSWORD` dies in SASL. Fixed in ubid-fx; other suites may have the same latent bug.
 - J&T credentials still gate `SERVICEABLE` — supplying measurements and addresses makes the gate passable, not passed.
+- Storefront banner "SIMULATED DEMO: not real stock or prices" is host-gated to `UBID_SIMULATED_BANNER_HOSTS` (default `155.117.40.122`); it does NOT show on ubid.surgechain.io, which still serves 130 demo products with only a per-product label. Remove the demo data or widen the gate before the domain is shown to anyone.
+- `bunx next build` in apps/storefront stalled indefinitely at startup (no CPU, no output past "Environments: .env") until re-run with `NEXT_TELEMETRY_DISABLED=1`. A stall leaves `.next/standalone` already wiped, so the live service survives only on open file handles and would fail to boot if restarted mid-build.

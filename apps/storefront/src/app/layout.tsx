@@ -7,6 +7,7 @@ import { Toaster } from '@medusajs/ui';
 import Head from 'next/head';
 
 import { HtmlLangSetter } from '@/components/atoms/HtmlLangSetter/HtmlLangSetter';
+import { SimulatedBanner } from '@/components/ubid-demo/SimulatedBanner/SimulatedBanner';
 import { retrieveCart } from '@/lib/data/cart';
 
 import { Providers } from './providers';
@@ -114,6 +115,7 @@ export default async function RootLayout({
         <HtmlLangSetter />
         <Providers cart={cart}>{children}</Providers>
         <Toaster position="top-right" />
+        <SimulatedBanner />
       </body>
     </html>
   );
