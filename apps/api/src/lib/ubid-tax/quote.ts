@@ -9,6 +9,7 @@
  * preference for either.
  */
 
+import { TaxRefusal } from "./errors"
 import { assertBreakdownCloses, assertLedgerRepresentable } from "./invariants"
 import { assertRuled, loadPolicy } from "./policy"
 import { rateToBps, resolveDefaultRate } from "./resolve"
@@ -23,16 +24,17 @@ import type {
   VatBreakdown,
 } from "./types"
 
-export class TaxConfigurationDrift extends Error {
+export class TaxConfigurationDrift extends TaxRefusal {
   readonly policy_rate_bps: number
   readonly upstream_rate_bps: number
   constructor(policyBps: number, upstreamBps: number, taxRateId: string) {
     super(
+      "TaxConfigurationDrift",
+      "TAX_CONFIGURATION_DRIFT",
       `ruled rate (${policyBps} bps) disagrees with upstream tax_rate ${taxRateId} ` +
         `(${upstreamBps} bps). Refusing to pick one: the invoice and the ruling ` +
         `must say the same thing.`
     )
-    this.name = "TaxConfigurationDrift"
     this.policy_rate_bps = policyBps
     this.upstream_rate_bps = upstreamBps
   }

@@ -13,12 +13,21 @@
  * currency. See ./invariants.ts for what that does to the ledger.
  */
 
+import { TaxRefusal } from "./errors"
 import type { PricingMode, RoundingMode, VatBreakdown } from "./types"
 
-export class VatArithmeticError extends Error {
+/**
+ * Reachable from the cart path: `assertLedgerRepresentable` calls
+ * `isExactInMinorUnits`, which re-asserts the rate bounds on `policy.rate_bps`
+ * as read from the database. A refusal, not a crash — see ./errors.ts.
+ */
+export class VatArithmeticError extends TaxRefusal {
   constructor(reason: string) {
-    super(`VAT arithmetic refused — ${reason}`)
-    this.name = "VatArithmeticError"
+    super(
+      "VatArithmeticError",
+      "VAT_ARITHMETIC_REFUSED",
+      `VAT arithmetic refused — ${reason}`
+    )
   }
 }
 

@@ -10,6 +10,14 @@
  * fails the workflow, so a PH cart whose VAT is unruled cannot be priced at
  * ₱0.00 VAT and presented as a zero-rated sale.
  *
+ * The third workflow that reaches getItemTaxLinesStep is
+ * updateOrderTaxLinesWorkflow, and it is governed from ./order.ts — same
+ * checks, a different reader, because its hook payload is `{ order, … }` and a
+ * cart-shaped reader pointed at it refuses nothing at all.
+ *
+ * The refusals are MedusaErrors of type NOT_ALLOWED (→ HTTP 400 with the
+ * message intact). See ./errors.ts for why that matters more than it looks.
+ *
  * Governance is opt-in per jurisdiction and the opt-in is the policy row
  * itself. A country with no `ubid_tax_policy` row — every European region the
  * seed script created — is not governed and this function returns without
@@ -26,25 +34,47 @@
  * tax under uBid governance, and until then nothing here claims otherwise.
  */
 
-import { toMinor } from "../ubid-ledger/money"
+import { TaxRefusal } from "./errors"
 import { assertLedgerRepresentable } from "./invariants"
 import { assertRuled, isInForce, listPolicies } from "./policy"
 import { rateToBps, resolveDefaultRate, TaxRateUnusable } from "./resolve"
 import { TaxConfigurationDrift } from "./quote"
+import {
+  readAddress,
+  readArray,
+  readRecord,
+  readString,
+  taxableAmountsMinor,
+} from "./read"
 import type { RuledTaxPolicy, SqlRunner, TaxAddress } from "./types"
 
-export class CartTaxRefused extends Error {
+/**
+ * What the thing being taxed is called in a refusal message.
+ *
+ * Only ever "cart" or "order", and it is not cosmetic: an operator reading a
+ * 400 needs to know whether a storefront checkout or a seller's order edit was
+ * refused, because the two have different owners and different urgency.
+ */
+export type TaxSubjectKind = "cart" | "order"
+
+export class CartTaxRefused extends TaxRefusal {
   readonly jurisdiction: string
-  readonly reason_code: string
-  constructor(jurisdiction: string, reasonCode: string, detail: string) {
+  readonly subject_kind: TaxSubjectKind
+  constructor(
+    jurisdiction: string,
+    reasonCode: string,
+    detail: string,
+    subjectKind: TaxSubjectKind = "cart"
+  ) {
     super(
-      `refusing to compute tax lines for a ${jurisdiction} cart — ${detail} ` +
+      "CartTaxRefused",
+      reasonCode,
+      `refusing to compute tax lines for a ${jurisdiction} ${subjectKind} — ${detail} ` +
         `Charging nothing here would be recorded as a zero-rated sale, which ` +
         `is a declaration nobody made.`
     )
-    this.name = "CartTaxRefused"
     this.jurisdiction = jurisdiction
-    this.reason_code = reasonCode
+    this.subject_kind = subjectKind
   }
 }
 
@@ -56,82 +86,28 @@ export interface CartTaxSubject {
   taxable_amounts_minor: number[]
 }
 
-const readRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null
-
-const readString = (value: unknown): string | null =>
-  typeof value === "string" && value.trim().length > 0 ? value.trim() : null
-
-const readArray = (value: unknown): unknown[] =>
-  Array.isArray(value) ? value : []
-
-const readQuantity = (value: unknown): number => {
-  const n = typeof value === "number" ? value : Number(value)
-  return Number.isSafeInteger(n) && n > 0 ? n : 0
-}
-
 /**
- * A line's taxable base in minor units, or null when it cannot be read.
+ * Read a CART. Takes the cart object itself, which is what the two cart
+ * workflows put under `cart` in the setTaxLineContext payload.
  *
- * Null rather than a throw: representability is a secondary assertion and a
- * cart whose line shape this cannot parse must still be governed by the
- * policy checks above it. The amount is `unit_price × quantity`, which is what
- * upstream's calculateTaxTotal multiplies by the rate before promotions are
- * subtracted — an item carrying an adjustment is taxed on less than this, so
- * the survey is a lower bound on what the ledger will be handed, not a
- * complete account of it.
+ * Do not point this at an order hook payload: `readRecord(order_payload).items`
+ * does not exist on it, `shipping_address` does not exist on it, and the
+ * result is a subject with `country_code: ""` that every governance check
+ * returns on. See ./order.ts for the order-shaped reader.
  */
-const taxableMinor = (
-  amount: unknown,
-  quantity: number,
-  currencyCode: string
-): number | null => {
-  if (typeof amount !== "string" && typeof amount !== "number") {
-    return null
-  }
-  const raw = String(amount).trim()
-  if (!/^-?\d+(\.\d+)?$/.test(raw)) {
-    return null
-  }
-  try {
-    return toMinor(raw, currencyCode) * quantity
-  } catch {
-    return null
-  }
-}
-
 export const cartTaxSubject = (cart: unknown): CartTaxSubject => {
   const row = readRecord(cart)
-  const address = readRecord(row?.shipping_address)
   const currencyCode = readString(row?.currency_code)
-
-  const amounts: number[] = []
-  if (currencyCode) {
-    for (const item of readArray(row?.items)) {
-      const line = readRecord(item)
-      const quantity = readQuantity(line?.quantity)
-      if (!line || quantity === 0) continue
-      const minor = taxableMinor(line.unit_price, quantity, currencyCode)
-      if (minor !== null) amounts.push(minor)
-    }
-    for (const method of readArray(row?.shipping_methods)) {
-      const shipping = readRecord(method)
-      if (!shipping) continue
-      const minor = taxableMinor(shipping.amount, 1, currencyCode)
-      if (minor !== null) amounts.push(minor)
-    }
-  }
 
   return {
     cart_id: readString(row?.id),
     currency_code: currencyCode,
-    address: {
-      country_code: readString(address?.country_code) ?? "",
-      province_code: readString(address?.province),
-    },
-    taxable_amounts_minor: amounts,
+    address: readAddress(row?.shipping_address),
+    taxable_amounts_minor: taxableAmountsMinor(
+      readArray(row?.items),
+      readArray(row?.shipping_methods),
+      currencyCode
+    ),
   }
 }
 
@@ -152,18 +128,20 @@ const policyRecordExists = async (knex: SqlRunner): Promise<boolean> => {
 
 const assertUpstreamAgrees = async (
   knex: SqlRunner,
-  subject: CartTaxSubject,
+  address: TaxAddress,
   policy: RuledTaxPolicy,
-  jurisdiction: string
+  jurisdiction: string,
+  subjectKind: TaxSubjectKind
 ): Promise<void> => {
-  const resolved = await resolveDefaultRate(knex, subject.address)
+  const resolved = await resolveDefaultRate(knex, address)
 
   if (resolved.rate.id !== policy.medusa_tax_rate_id) {
     throw new CartTaxRefused(
       jurisdiction,
       "RATE_NOT_THE_RULED_ONE",
       `the ACTIVE policy names tax_rate ${policy.medusa_tax_rate_id} but the ` +
-        `rate upstream will apply to this address is ${resolved.rate.id}.`
+        `rate upstream will apply to this address is ${resolved.rate.id}.`,
+      subjectKind
     )
   }
 
@@ -182,19 +160,30 @@ const assertUpstreamAgrees = async (
 }
 
 /**
- * Refuse to let tax lines be computed for a governed jurisdiction whose VAT
- * nobody has ruled, or whose ruling does not match what upstream would charge.
+ * The governance check itself, against one address and one set of taxable
+ * amounts.
  *
- * Returns silently for an ungoverned country, for a cart with no shipping
+ * Split out of `assertCartTaxGoverned` so that ./order.ts can reuse the
+ * *checking* without reusing the *reading*. That distinction is the whole
+ * lesson of C1: the policy logic is identical for a cart and an order, but the
+ * shape of the thing being read is not, and a reader that silently returns
+ * `country_code: ""` for the wrong shape turns this entire mechanism into a
+ * no-op. So the subject readers are separate and typed, and this is the one
+ * place either of them can end up.
+ *
+ * Returns silently for an ungoverned country, for a subject with no shipping
  * country yet, and on a database with no ruling record. Everything else either
- * passes every check or throws, and the throw is what the buyer's checkout
- * sees instead of a ₱0.00 VAT line.
+ * passes every check or throws a `TaxRefusal` (→ HTTP 400), and the throw is
+ * what the buyer's checkout or the seller's order edit sees instead of a ₱0.00
+ * VAT line.
  */
-export const assertCartTaxGoverned = async (
+export const assertTaxGovernedForAddress = async (
   knex: SqlRunner,
-  subject: CartTaxSubject
+  address: TaxAddress,
+  amountsMinor: number[],
+  subjectKind: TaxSubjectKind = "cart"
 ): Promise<void> => {
-  const country = subject.address.country_code.trim().toLowerCase()
+  const country = address.country_code.trim().toLowerCase()
   if (!country) {
     return
   }
@@ -220,13 +209,31 @@ export const assertCartTaxGoverned = async (
       jurisdiction,
       "RULED_BUT_NOT_ACTIVE",
       `the STANDARD policy is ${policy.state} and no upstream tax_rate is ` +
-        `linked, so @medusajs/tax would return an empty tax-line list.`
+        `linked, so @medusajs/tax would return an empty tax-line list.`,
+      subjectKind
     )
   }
 
-  await assertUpstreamAgrees(knex, subject, policy, jurisdiction)
+  await assertUpstreamAgrees(knex, address, policy, jurisdiction, subjectKind)
 
-  for (const amountMinor of subject.taxable_amounts_minor) {
+  for (const amountMinor of amountsMinor) {
     assertLedgerRepresentable(amountMinor, policy.rate_bps, policy.pricing_mode)
   }
 }
+
+/**
+ * Refuse to let tax lines be computed for a governed jurisdiction whose VAT
+ * nobody has ruled, or whose ruling does not match what upstream would charge.
+ *
+ * This is the cart half. `assertOrderTaxGoverned` in ./order.ts is the other.
+ */
+export const assertCartTaxGoverned = async (
+  knex: SqlRunner,
+  subject: CartTaxSubject
+): Promise<void> =>
+  assertTaxGovernedForAddress(
+    knex,
+    subject.address,
+    subject.taxable_amounts_minor,
+    "cart"
+  )

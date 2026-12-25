@@ -11,16 +11,26 @@
  * this marketplace never had, the refusals upstream does not make, and the
  * invariants that tie a rate to the frozen ledger and commission base.
  *
- * ./cart.ts is what gives the rest of it force: it is called from the
- * setTaxLineContext hook of updateTaxLinesWorkflow and upsertTaxLinesWorkflow,
- * immediately before getItemTaxLinesStep, so a governed jurisdiction with no
- * ACTIVE ruling fails checkout instead of invoicing ₱0.00 VAT.
+ * ./cart.ts and ./order.ts are what give the rest of it force: they are called
+ * from the setTaxLineContext hook of all THREE workflows that reach
+ * getItemTaxLinesStep — updateTaxLinesWorkflow, upsertTaxLinesWorkflow and
+ * updateOrderTaxLinesWorkflow — so a governed jurisdiction with no ACTIVE
+ * ruling fails checkout, and fails a seller's order edit, instead of invoicing
+ * ₱0.00 VAT.
+ *
+ * ./errors.ts is what makes those refusals legible: every one of them is a
+ * MedusaError of type NOT_ALLOWED, which the HTTP layer answers as 400 with the
+ * message intact, rather than a bare Error that becomes
+ * `500 "An unknown error occurred."`
  */
 
 export * from "./types"
+export * from "./errors"
+export * from "./read"
 export * from "./vat"
 export * from "./policy"
 export * from "./resolve"
 export * from "./invariants"
 export * from "./quote"
 export * from "./cart"
+export * from "./order"

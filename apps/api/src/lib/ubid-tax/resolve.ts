@@ -20,6 +20,7 @@
  * so each one throws here instead.
  */
 
+import { TaxRefusal } from "./errors"
 import type {
   ResolvedTaxRegion,
   SqlRunner,
@@ -27,39 +28,44 @@ import type {
   UpstreamTaxRate,
 } from "./types"
 
-export class TaxRegionMissing extends Error {
+export class TaxRegionMissing extends TaxRefusal {
   readonly country_code: string
   constructor(countryCode: string) {
     super(
+      "TaxRegionMissing",
+      "TAX_REGION_MISSING",
       `no tax region exists for country '${countryCode}'. ` +
         `@medusajs/tax returns zero tax lines for this address without raising, ` +
         `so the sale would be invoiced at ₱0.00 VAT. Refusing.`
     )
-    this.name = "TaxRegionMissing"
     this.country_code = countryCode
   }
 }
 
-export class TaxRateMissing extends Error {
+export class TaxRateMissing extends TaxRefusal {
   readonly country_code: string
   readonly tax_region_id: string
   constructor(countryCode: string, taxRegionId: string) {
     super(
+      "TaxRateMissing",
+      "TAX_RATE_MISSING",
       `tax region ${taxRegionId} ('${countryCode}') exists but has no tax rate. ` +
         `A region without a rate charges nothing and reports nothing. ` +
         `Refusing rather than treating a missing rate as 0%.`
     )
-    this.name = "TaxRateMissing"
     this.country_code = countryCode
     this.tax_region_id = taxRegionId
   }
 }
 
-export class TaxRateUnusable extends Error {
+export class TaxRateUnusable extends TaxRefusal {
   readonly tax_rate_id: string
   constructor(taxRateId: string, reason: string) {
-    super(`tax rate ${taxRateId} cannot be used — ${reason}`)
-    this.name = "TaxRateUnusable"
+    super(
+      "TaxRateUnusable",
+      "TAX_RATE_UNUSABLE",
+      `tax rate ${taxRateId} cannot be used — ${reason}`
+    )
     this.tax_rate_id = taxRateId
   }
 }

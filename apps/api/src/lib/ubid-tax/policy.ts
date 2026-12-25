@@ -7,6 +7,7 @@
  * missing rate render identically on an invoice.
  */
 
+import { TaxRefusal } from "./errors"
 import type {
   PolicyState,
   PricingMode,
@@ -18,32 +19,41 @@ import type {
   TaxScope,
 } from "./types"
 
-export class TaxPolicyMissing extends Error {
+export class TaxPolicyMissing extends TaxRefusal {
   readonly jurisdiction: string
   readonly scope: TaxScope
   constructor(jurisdiction: string, scope: TaxScope) {
     super(
+      "TaxPolicyMissing",
+      "TAX_POLICY_MISSING",
       `no tax policy recorded for ${jurisdiction}/${scope}. ` +
         `Run ops/migrations/2026-12-25-ubid-ph-vat.sql; it seeds the scope in state UNRULED.`
     )
-    this.name = "TaxPolicyMissing"
     this.jurisdiction = jurisdiction
     this.scope = scope
   }
 }
 
-export class TaxPolicyUnruled extends Error {
+/**
+ * The refusal a PH buyer meets today, and therefore the one whose wording has
+ * to be legible to the operator reading it off a 400 — it names the
+ * jurisdiction, the scope, the state and every outstanding ruling by name, so
+ * the next action is "record these rulings and activate", not "look in the
+ * logs".
+ */
+export class TaxPolicyUnruled extends TaxRefusal {
   readonly jurisdiction: string
   readonly scope: TaxScope
   readonly state: PolicyState
   readonly outstanding: string[]
   constructor(policy: TaxPolicy, outstanding: string[]) {
     super(
+      "TaxPolicyUnruled",
+      "TAX_POLICY_UNRULED",
       `tax policy ${policy.jurisdiction}/${policy.scope} is ${policy.state}; ` +
         `refusing to compute VAT. Outstanding owner rulings: ${outstanding.join(", ")}. ` +
         `Defaulting to zero would be indistinguishable from a correct zero-rated sale.`
     )
-    this.name = "TaxPolicyUnruled"
     this.jurisdiction = policy.jurisdiction
     this.scope = policy.scope
     this.state = policy.state

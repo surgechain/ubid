@@ -38,10 +38,11 @@
  * `assertLedgerRepresentable` surfaces that per amount, before activation.
  */
 
+import { TaxRefusal } from "./errors"
 import { isExactInMinorUnits } from "./vat"
 import type { PricingMode, RuledTaxPolicy, VatBreakdown } from "./types"
 
-export class TaxNotRepresentable extends Error {
+export class TaxNotRepresentable extends TaxRefusal {
   readonly amount_minor: number
   readonly rate_bps: number
   readonly pricing_mode: PricingMode
@@ -52,23 +53,27 @@ export class TaxNotRepresentable extends Error {
     detail: string
   ) {
     super(
+      "TaxNotRepresentable",
+      "TAX_NOT_REPRESENTABLE",
       `VAT on ${amountMinor} minor units at ${rateBps} bps (${pricingMode}) is not ` +
         `a whole number of minor units — ${detail}. ` +
         `apps/api/src/lib/ubid-ledger/allocation.ts:94 calls toMinor() on the ` +
         `un-rounded upstream subtotal and tax_total and will throw ` +
         `MoneyPrecisionError for this line.`
     )
-    this.name = "TaxNotRepresentable"
     this.amount_minor = amountMinor
     this.rate_bps = rateBps
     this.pricing_mode = pricingMode
   }
 }
 
-export class VatBreakdownBroken extends Error {
+export class VatBreakdownBroken extends TaxRefusal {
   constructor(reason: string) {
-    super(`VAT breakdown violates an invariant — ${reason}`)
-    this.name = "VatBreakdownBroken"
+    super(
+      "VatBreakdownBroken",
+      "VAT_BREAKDOWN_BROKEN",
+      `VAT breakdown violates an invariant — ${reason}`
+    )
   }
 }
 
