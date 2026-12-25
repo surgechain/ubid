@@ -15,6 +15,7 @@ import {
   enrichProductAttributes,
   wrapProductVariantsWithOffers,
 } from "../../../utils"
+import { ensureSellerOwnsProduct } from "../helpers"
 import { VendorUpdateProductType } from "../validators"
 
 export const GET = async (
@@ -69,6 +70,8 @@ export const POST = async (
 
   const { additional_data, ...update } = req.validatedBody
 
+  await ensureSellerOwnsProduct(req.scope, sellerId, [req.params.id])
+
   const { result } = await productEditUpdateProductWorkflow(req.scope).run({
     input: {
       product_id: req.params.id,
@@ -95,6 +98,9 @@ export const DELETE = async (
 ) => {
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
   const sellerId = req.seller_context!.seller_id
+
+  await ensureSellerOwnsProduct(req.scope, sellerId, [req.params.id])
+
   const { result } = await productEditDeleteProductWorkflow(req.scope).run({
     input: {
       product_id: req.params.id,

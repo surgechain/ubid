@@ -5,7 +5,11 @@ import {
 import { batchInventoryItemLevelsWorkflow } from "@medusajs/core-flows"
 import { HttpTypes } from "@mercurjs/types"
 
-import { validateSellerInventoryItem } from "../../../helpers"
+import { validateSellerStockLocation } from "../../../../stock-locations/helpers"
+import {
+  validateSellerInventoryItem,
+  validateSellerInventoryLevels,
+} from "../../../helpers"
 import { VendorBatchInventoryItemLocationsLevelType } from "../../../validators"
 
 export const POST = async (
@@ -13,8 +17,25 @@ export const POST = async (
   res: MedusaResponse<HttpTypes.VendorBatchInventoryItemLevelResponse>
 ) => {
   const { id } = req.params
+  const sellerId = req.seller_context!.seller_id
 
-  await validateSellerInventoryItem(req.scope,  req.seller_context!.seller_id, id)
+  await validateSellerInventoryItem(req.scope, sellerId, id)
+
+  for (const locationId of new Set(
+    [
+      ...(req.validatedBody.create ?? []),
+      ...(req.validatedBody.update ?? []),
+    ].map(({ location_id }) => location_id)
+  )) {
+    await validateSellerStockLocation(req.scope, sellerId, locationId)
+  }
+
+  await validateSellerInventoryLevels(
+    req.scope,
+    sellerId,
+    req.validatedBody.delete ?? [],
+    id
+  )
 
   const { result } = await batchInventoryItemLevelsWorkflow(req.scope).run({
     input: {
