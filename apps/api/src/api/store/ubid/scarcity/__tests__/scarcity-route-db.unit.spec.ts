@@ -79,14 +79,19 @@ const SCHEMA = `
     inventory_item_id text NOT NULL, stocked_quantity int NOT NULL DEFAULT 0,
     reserved_quantity int NOT NULL DEFAULT 0, deleted_at timestamptz);
   CREATE TABLE "order" (
-    id text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(),
-    deleted_at timestamptz);
+    id text PRIMARY KEY, version integer NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    canceled_at timestamptz, deleted_at timestamptz);
   CREATE TABLE order_line_item (
-    id text PRIMARY KEY, order_id text NOT NULL, quantity int NOT NULL);
+    id text PRIMARY KEY);
+  CREATE TABLE order_item (
+    id text PRIMARY KEY, item_id text NOT NULL, order_id text NOT NULL,
+    version integer NOT NULL DEFAULT 1, quantity numeric NOT NULL DEFAULT 0);
   CREATE TABLE order_order_line_item_offer_offer (
-    offer_id text NOT NULL, line_item_id text NOT NULL, deleted_at timestamptz);
+    offer_id text NOT NULL, order_line_item_id text NOT NULL, deleted_at timestamptz);
   CREATE TABLE cart (
-    id text PRIMARY KEY, completed_at timestamptz, deleted_at timestamptz);
+    id text PRIMARY KEY, updated_at timestamptz NOT NULL DEFAULT now(),
+    completed_at timestamptz, deleted_at timestamptz);
   CREATE TABLE cart_line_item (
     id text PRIMARY KEY, cart_id text NOT NULL, deleted_at timestamptz);
   CREATE TABLE cart_line_item_offer_offer (
@@ -136,12 +141,18 @@ const addSale = async (offer_id: string, quantity: number, ago_hours: number) =>
     `ord_${suffix}`,
     new Date(Date.now() - ago_hours * 3600_000),
   ])
+  // Live schema: the quantity and the order link live on order_item, and the
+  // link column is order_line_item_id. The earlier harness invented both and
+  // so never executed the real query.
   await client.query(
-    `INSERT INTO order_line_item (id, order_id, quantity) VALUES ($1,$2,$3)`,
-    [`oli_${suffix}`, `ord_${suffix}`, quantity]
+    `INSERT INTO order_line_item (id) VALUES ($1)`, [`oli_${suffix}`]
   )
   await client.query(
-    `INSERT INTO order_order_line_item_offer_offer (offer_id, line_item_id) VALUES ($1,$2)`,
+    `INSERT INTO order_item (id, item_id, order_id, quantity) VALUES ($1,$2,$3,$4)`,
+    [`oi_${suffix}`, `oli_${suffix}`, `ord_${suffix}`, quantity]
+  )
+  await client.query(
+    `INSERT INTO order_order_line_item_offer_offer (offer_id, order_line_item_id) VALUES ($1,$2)`,
     [offer_id, `oli_${suffix}`]
   )
 }
@@ -253,6 +264,22 @@ beforeEach(async () => {
     cart, cart_line_item, cart_line_item_offer_offer`)
   await client.query(`UPDATE ubid_engagement_flag SET enabled = false`)
   sqlLog = []
+})
+
+it("🔑 the harness mirrors the LIVE schema, not an invented one", async () => {
+  // Four features shipped dead today because a harness invented tables that do
+  // not exist. If this ever passes against the old shape, the suite is lying.
+  const { rows } = await client.query(
+    `SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE table_name = 'order_order_line_item_offer_offer'
+        AND column_name = 'order_line_item_id'`
+  )
+  expect(rows[0].n).toBe(1)
+  const bad = await client.query(
+    `SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE table_name = 'order_line_item' AND column_name IN ('order_id','quantity')`
+  )
+  expect(bad.rows[0].n).toBe(0)
 })
 
 describe("flags off means no UI and no query", () => {

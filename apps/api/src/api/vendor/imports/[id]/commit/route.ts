@@ -1,13 +1,14 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { commitJob } from "../../../../../lib/ubid-import/commit"
-import { sellerIdFrom } from "../../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../../lib/ubid-import/seller"
 import { event } from "../../../../../lib/ubid-import/repo"
 import { linkCommittedItems } from "../../../../../lib/ubid-shopify/sync"
 
 /** POST /vendor/imports/:id/commit — write accepted items into the catalogue. */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const { id } = req.params
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 

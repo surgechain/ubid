@@ -7,7 +7,7 @@ import { rowsFromProduct } from "../../../../../../lib/ubid-shopify/normalise"
 import { applyRow } from "../../../../../../lib/ubid-shopify/sync"
 import { credsFor, findSource, setSyncState } from "../../../../../../lib/ubid-shopify/sources"
 import { shopInfo } from "../../../../../../lib/ubid-shopify/client"
-import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../../../lib/ubid-import/seller"
 
 const FIELDS = new Set(["price", "quantity"])
 
@@ -19,7 +19,8 @@ const FIELDS = new Set(["price", "quantity"])
  * this re-reads the variant and applies it immediately.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const { linkId } = req.params
   const { field } = (req.body as any) || {}
   if (!FIELDS.has(field)) {
@@ -56,7 +57,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     }
   }
 
-  const src = await findSource(knex, link.source_id, sellerId ?? undefined)
+  const src = await findSource(knex, link.source_id, sellerId)
   const creds = src ? await credsFor(knex, src) : null
   if (!creds || !link.external_product_id) {
     // The pin is gone either way; the value returns at the next reconciliation.

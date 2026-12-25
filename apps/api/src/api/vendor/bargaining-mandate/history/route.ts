@@ -1,6 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../lib/ubid-import/seller"
 import { assertOwnsOffer } from "../../../../lib/ubid-bargain/mandate"
 
 /**
@@ -11,8 +11,8 @@ import { assertOwnsOffer } from "../../../../lib/ubid-bargain/mandate"
  * never has to think about versions to understand what changed.
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const offerId = (req.query.offer_id as string) || null
   try { await assertOwnsOffer(knex, sellerId, offerId) }

@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { pinOverride } from "../../../../../../lib/ubid-shopify/links"
 import { setOfferPhpPrice, setOfferStock } from "../../../../../../lib/ubid-shopify/offer-writes"
-import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../../../lib/ubid-import/seller"
 
 const FIELDS = new Set(["price", "quantity"])
 
@@ -15,7 +15,8 @@ const FIELDS = new Set(["price", "quantity"])
  * that does not trade in pesos — the connector never invents one.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const { linkId } = req.params
   const { field, value } = (req.body as any) || {}
   if (!FIELDS.has(field)) {

@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
-import { sellerIdFrom } from "../../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../../lib/ubid-import/seller"
 import {
   responseForSeller, responseView, updateResponseForSeller, withdrawResponseForSeller,
 } from "../../../../../lib/ubid-wanted/repo"
@@ -22,20 +22,9 @@ import type {
  * not find that the offer they accepted has quietly changed price.
  */
 
-const seller = (req: MedusaRequest, res: MedusaResponse): string | null => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
-    return null
-  }
-  return sellerId
-}
-
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = seller(req, res)
-  if (!sellerId) {
-    return
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const sql = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   const response = await responseForSeller(sql, sellerId, req.params.id)
   if (!response) {
@@ -45,10 +34,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = seller(req, res)
-  if (!sellerId) {
-    return
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const sql = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   try {
     const updated = await updateResponseForSeller(
@@ -67,10 +54,8 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 }
 
 export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = seller(req, res)
-  if (!sellerId) {
-    return
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const sql = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   const withdrawn = await withdrawResponseForSeller(sql, sellerId, req.params.id)
   if (!withdrawn) {

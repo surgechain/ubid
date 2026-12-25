@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
-import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../lib/ubid-import/seller"
 import {
   endFlashDeal,
   FlashDealRejected,
@@ -34,12 +34,8 @@ const dealId = (req: MedusaRequest): string =>
  * who raises their deal above the base price has stopped running a deal.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    return res
-      .status(400)
-      .json({ message: "x-seller-id header is required for vendor routes" })
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   try {
     const deal = await updateFlashDeal(
@@ -59,12 +55,8 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
  * what this seller actually charged, and C-12 keeps that append-only.
  */
 export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    return res
-      .status(400)
-      .json({ message: "x-seller-id header is required for vendor routes" })
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   try {
     const ended = await endFlashDeal(knex, sellerId, dealId(req))

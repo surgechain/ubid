@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
-import { sellerIdFrom } from "../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../lib/ubid-import/seller"
 import {
   createFlashDeal,
   FlashDealRejected,
@@ -40,12 +40,8 @@ const refused = (res: MedusaResponse, e: unknown) => {
 
 /** GET /vendor/flash-deals — the seller's own deals, live or finished. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    return res
-      .status(400)
-      .json({ message: "x-seller-id header is required for vendor routes" })
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   const offerId = typeof req.query.offer_id === "string" ? req.query.offer_id.trim() : ""
   const deals = await listFlashDeals(knex, sellerId, {
@@ -56,12 +52,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
 
 /** POST /vendor/flash-deals — publish a time-boxed price on the seller's own offer. */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    return res
-      .status(400)
-      .json({ message: "x-seller-id header is required for vendor routes" })
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   try {
     const deal = await createFlashDeal(knex, sellerId, (req.body ?? {}) as FlashDealInput)

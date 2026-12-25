@@ -1,6 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../lib/ubid-import/seller"
 
 /**
  * GET /vendor/shopify/links?source_id=…
@@ -10,8 +10,8 @@ import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
  * seller pinned is reported as pinned rather than silently differing.
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required" })
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const sourceId = (req.query.source_id as string) || null
 

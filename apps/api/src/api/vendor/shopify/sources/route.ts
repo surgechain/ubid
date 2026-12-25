@@ -1,6 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../lib/ubid-import/seller"
 
 /**
  * GET /vendor/shopify/sources — this seller's connected stores.
@@ -10,8 +10,8 @@ import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
  * token.
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required" })
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const { rows } = await knex.raw(
     `SELECT s.id, s.kind, s.label, s.external_ref AS shop, s.sync_state, s.sync_detail,

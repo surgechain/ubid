@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { beginInstall } from "../../../../lib/ubid-shopify/oauth"
 import { secretStoreReady } from "../../../../lib/ubid-shopify/secrets"
-import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../lib/ubid-import/seller"
 
 /**
  * POST /vendor/shopify/connect  { shop }
@@ -13,8 +13,8 @@ import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
  * token safely must not begin collecting one.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required" })
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   if (!secretStoreReady()) {
     return res.status(503).json({
       type: "not_allowed",

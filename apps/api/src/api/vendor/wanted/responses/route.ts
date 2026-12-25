@@ -1,7 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
-import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../lib/ubid-import/seller"
 import { listResponsesForSeller, responseView } from "../../../../lib/ubid-wanted/repo"
 import type { SqlRunner } from "../../../../lib/ubid-wanted/types"
 
@@ -12,10 +12,8 @@ import type { SqlRunner } from "../../../../lib/ubid-wanted/types"
  * behind any vendor door, by construction rather than by filtering.
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    return res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const sql = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   const limit = Number(req.query.limit)
   const responses = await listResponsesForSeller(

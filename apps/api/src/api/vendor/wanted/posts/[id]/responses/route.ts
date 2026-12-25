@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { Logger } from "@medusajs/framework/types"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
-import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../../../lib/ubid-import/seller"
 import {
   createResponse, myResponseToPost, openPostForSeller, responseView, WantedConflict,
 } from "../../../../../../lib/ubid-wanted/repo"
@@ -24,10 +24,8 @@ import type {
  */
 
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    return res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const sql = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   const post = await openPostForSeller(sql, sellerId, req.params.id)
   if (!post) {
@@ -43,10 +41,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    return res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const sql = req.scope.resolve<SqlRunner>(ContainerRegistrationKeys.PG_CONNECTION)
   const logger = req.scope.resolve<Logger>(ContainerRegistrationKeys.LOGGER)
 

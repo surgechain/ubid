@@ -1,6 +1,6 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { sellerIdFrom } from "../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../lib/ubid-import/seller"
 import { assertOwnsOffer, currentMandate, sellerView, setPaused } from "../../../../lib/ubid-bargain/mandate"
 
 /**
@@ -11,8 +11,8 @@ import { assertOwnsOffer, currentMandate, sellerView, setPaused } from "../../..
  * stand until their own expiry.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const body = (req.body ?? {}) as any
   const offerId = body.offer_id ?? null

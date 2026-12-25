@@ -5,7 +5,7 @@ import { shopInfo } from "../../../../../../lib/ubid-shopify/client"
 import { openJob, setJobStatus, stageRows } from "../../../../../../lib/ubid-shopify/ingest"
 import { bulkFetchRows } from "../../../../../../lib/ubid-shopify/reconcile"
 import { credsFor, findSource, setSyncState } from "../../../../../../lib/ubid-shopify/sources"
-import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../../../../lib/ubid-import/seller"
 
 /**
  * POST /vendor/shopify/sources/:id/import — the initial catalogue acquisition.
@@ -15,9 +15,10 @@ import { sellerIdFrom } from "../../../../../../lib/ubid-import/seller"
  * this. The result is staged for review; nothing is published here.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-  const src = await findSource(knex, req.params.id, sellerId ?? undefined)
+  const src = await findSource(knex, req.params.id, sellerId)
   if (!src) return res.status(404).json({ message: "Shopify connection not found" })
 
   const creds = await credsFor(knex, src)

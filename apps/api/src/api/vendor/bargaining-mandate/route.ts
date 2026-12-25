@@ -1,14 +1,14 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { sellerIdFrom } from "../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../lib/ubid-import/seller"
 import { assertOwnsOffer, currentMandate, putMandate, sellerView } from "../../../lib/ubid-bargain/mandate"
 import { acceptThresholdFor, counterFor, floorFor } from "../../../lib/ubid-bargain/engine"
 import { priceContextFor } from "../../../lib/ubid-bargain/pricing"
 
 /** GET /vendor/bargaining-mandate?offer_id= — the seller's own settings. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const offerId = (req.query.offer_id as string) || null
   try { await assertOwnsOffer(knex, sellerId, offerId) }
@@ -41,8 +41,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
  * A negotiation already under way stays pinned to the version it began with.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required for vendor routes" })
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const body = (req.body ?? {}) as any
   const { offer_id = null, enabled, ...patch } = body

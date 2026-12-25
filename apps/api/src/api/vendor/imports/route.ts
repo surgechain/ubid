@@ -5,7 +5,7 @@ import { resolveCategory, type CategoryResolution } from "../../../lib/ubid-impo
 import { contentHash, normalise, parseCsv, validate } from "../../../lib/ubid-import/csv"
 import { match } from "../../../lib/ubid-import/matcher"
 import { event, id, jobCounts, makeDeps } from "../../../lib/ubid-import/repo"
-import { sellerIdFrom } from "../../../lib/ubid-import/seller"
+import { requireSellerId } from "../../../lib/ubid-import/seller"
 
 /**
  * POST /vendor/imports  — ingest a CSV, validate, and run the shadow matcher.
@@ -18,10 +18,8 @@ import { sellerIdFrom } from "../../../lib/ubid-import/seller"
  * human decision is required before commit — shadow mode.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) {
-    return res.status(400).json({ type: "not_allowed", message: "x-seller-id header is required" })
-  }
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const body = req.body as any
   const content: string = body?.content
   if (!content || typeof content !== "string") {
@@ -143,8 +141,8 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 
 /** GET /vendor/imports — this seller's jobs only. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  const sellerId = sellerIdFrom(req)
-  if (!sellerId) return res.status(400).json({ message: "x-seller-id header is required" })
+  const sellerId = requireSellerId(req, res)
+  if (!sellerId) return
   const knex = req.scope.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const { rows } = await knex.raw(
     `SELECT id, status, filename, counts, started_at, finished_at
