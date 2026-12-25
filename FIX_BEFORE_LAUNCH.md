@@ -144,3 +144,9 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - `stockForOffer` ignores `required_quantity` and `allow_backorder`, so a bundle can read "only 4 left" when 2 are sellable.
 - Suspending the EU seed sellers may be a storefront no-op: store offer selection has no seller-status filter.
 - `price_increased` corroboration proves only that some price row once held that amount, not that it was in force when the line was created.
+
+## Unresolved test failures at the end of the 2026-12-25 build window
+- Referral: a later non-first order marks the referral REFUSED when it should stay LINKED, so the buyer's genuine first order can no longer qualify. The test is right; the code is wrong.
+- Tax: "leaves an ungoverned jurisdiction's order alone" fails on the new order-workflow reader.
+- Coupons/fraud (3): two refusal tests fail because an explicitly-passed `undefined` falls through to a default parameter that reads an env var another test set — guard may be right and test wrong, undetermined. The third, that issuing writes the promotion plus its application method, rule and campaign, is undiagnosed.
+- `ops/schema-guard` now expects the coupons tables; the migration is applied but not recorded in `ubid_migration`, and 15 earlier files remain applied-but-unrecorded.
