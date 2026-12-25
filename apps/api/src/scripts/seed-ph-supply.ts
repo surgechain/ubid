@@ -28,6 +28,8 @@
  */
 
 import type { ExecArgs } from "@medusajs/framework/types"
+import crypto from "node:crypto"
+
 import {
   ContainerRegistrationKeys,
   Modules,
@@ -66,7 +68,16 @@ import { PH_FIXTURE_MARKER } from "./ph-supply/marker"
 import { PH_EMPTY_DEPARTMENT_HANDLES } from "./ph-supply/catalog"
 
 const SHARED_SHIPPING_PROFILE = "Marketplace Shipping"
-const FIXTURE_PASSWORD = "ph-fixture-do-not-use"
+/**
+ * 🔒 Generated per run, never committed and never logged.
+ *
+ * A fixed password in the repository would create eight APPROVED vendor
+ * logins whose credential is known to anyone with read access — and an
+ * approved seller can write catalogue and inventory. The accounts exist so
+ * the fixture is reachable through the real vendor surface; nobody needs to
+ * log into them, so nobody needs to know the password.
+ */
+const FIXTURE_PASSWORD = `fx-${crypto.randomBytes(24).toString("base64url")}`
 const STOCKED_QUANTITY = 500
 
 const summarise = (plan: ProvisioningPlan) => {
@@ -93,6 +104,23 @@ export default async function seedPhSupply({ container, args }: ExecArgs) {
   ) as SqlRunner
 
   const apply = args.includes("--apply")
+
+  // 🔒 Two independent gates before anything is written, following the rule
+  // F-34 established for carriers: registration is not enablement, and only
+  // the exact string "true" opts in. Fixture sellers are approved accounts, so
+  // creating them anywhere real is a security event, not a convenience.
+  if (apply) {
+    if (process.env.UBID_ALLOW_FIXTURES !== "true") {
+      throw new Error(
+        "refusing to write fixture supply: set UBID_ALLOW_FIXTURES=true to confirm this is a development database"
+      )
+    }
+    if ((process.env.NODE_ENV ?? "").toLowerCase() === "production") {
+      throw new Error(
+        "refusing to write fixture supply: NODE_ENV is production. Fixture sellers are approved accounts."
+      )
+    }
+  }
   const plan = buildPlan(new Date().toISOString().slice(0, 10))
 
   await assertFixtureTablesPresent(knex)

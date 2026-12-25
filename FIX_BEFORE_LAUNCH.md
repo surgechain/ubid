@@ -124,3 +124,23 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - The deals shelf puts every candidate to `effectivePriceFor` and keeps only those it calls PROMOTION for that same price list — so a shelf entry costs one price resolution per candidate. Watch this if the window ever widens.
 - Phase 2 is foundation only: the wheel and streak exist, but coupon issuance through Medusa promotions, the wallet, and the device/IP fraud caps are still being built.
 - Phase 3 (missions, referral, alerts, trending) is in flight and unverified.
+
+## Review wave 3 (2026-12-25) — engagement, supply, wanted
+
+### Fixed in this session
+- ~~Social proof was permanently zero~~ — `soldSince` joined non-existent columns and its catch returned 0 (`4e1647bd`). Failed reads now return null; cancelled orders excluded; cart counts bounded to 48h; minimums floored at 1.
+- ~~The PH fixture script shipped a committed password for 8 APPROVED vendor logins with no env guard~~ — now a per-run random credential behind `UBID_ALLOW_FIXTURES=true` and a non-production check.
+
+### Open, highest first
+- 🛑 **The raise-then-drop spike still works on the live data shape.** All 3,454 history rows are BASELINE, so there is no legitimately lower observed price to be the reference, and the spike becomes it: base 1000 → 9999 → promo 950 advertises "was ₱9999, −90%". Needs a dwell requirement in `referencePriceFor`, not just the lowest-price rule.
+- 🛑 **Parallel spends overdraw the rewards ledger.** `balanceFor` then INSERT, no transaction, no lock, and the balance is a view so the database cannot backstop. Two concurrent spends of 600 against 1000 both pass.
+- 🛑 **Wanted's abuse caps are racy** under READ COMMITTED — both the subquery and the trigger count a snapshot excluding the concurrent uncommitted row, so K parallel requests overshoot by K−1. The response cap is protected only by accident, via a unique index. Needs `pg_advisory_xact_lock` in the trigger.
+- The Wanted moderation migration is unapplied, so there is no hourly cap live and `removePostByOperator` would fail.
+- Spin/check-in write their row and their grant non-atomically: a crash between them consumes the period and pays nothing, and the replay path reports a credit from the prize table rather than the ledger.
+- The odds trigger checks only the NEW wheel on an UPDATE of `wheel_key`, so moving weight between wheels in one transaction can leave the source wheel broken. `oddsFor` publishes without asserting the total.
+- PH fixture: all 58 inventory items link to ONE seller, because `createOffersWorkflow` is called once for 8 sellers and upstream links every item to `offers[0].seller_id`.
+- PH fixture: a partial apply is unrecoverable — ~80 workflow calls, no transaction, registry written last, and a rerun exits "nothing to do".
+- PH fixture weights are `source='ADMIN'`, which the quote gate trusts as measured; they are plausible-looking constants, not measurements. Needs a weaker `FIXTURE` source the gate refuses.
+- `stockForOffer` ignores `required_quantity` and `allow_backorder`, so a bundle can read "only 4 left" when 2 are sellable.
+- Suspending the EU seed sellers may be a storefront no-op: store offer selection has no seller-status filter.
+- `price_increased` corroboration proves only that some price row once held that amount, not that it was in force when the line was created.
