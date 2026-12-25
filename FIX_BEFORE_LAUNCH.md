@@ -150,3 +150,12 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - Tax: "leaves an ungoverned jurisdiction's order alone" fails on the new order-workflow reader.
 - Coupons/fraud (3): two refusal tests fail because an explicitly-passed `undefined` falls through to a default parameter that reads an env var another test set — guard may be right and test wrong, undetermined. The third, that issuing writes the promotion plus its application method, rule and campaign, is undiagnosed.
 - `ops/schema-guard` now expects the coupons tables; the migration is applied but not recorded in `ubid_migration`, and 15 earlier files remain applied-but-unrecorded.
+
+## Raw-IP test (2026-12-25, before any storefront build)
+- `http://155.117.40.122/` → 301 to https; `https://155.117.40.122/` → 307 to `https://155.117.40.122/ph`. The host is PRESERVED — no leak back to `localhost:3000` — so the locale-middleware fix holds on the IP path too.
+- The certificate is `CN = ubid.surgechain.io` only, so a browser on the bare IP gets a name-mismatch warning before reaching the page. Inherent to IP access, not a defect: buyers must use the domain. If raw-IP access is ever wanted for real, it needs its own certificate or a SAN.
+
+## Storefront build — held, not skipped (2026-12-25)
+- Phases 0-5 are ALL server-side. No buyer can see any of it until the storefront is rebuilt and `ops/storefront-deploy.sh` re-run.
+- The build was deferred because host load hit 4.61 against the agreed ceiling of 3 (shared with another team's builder). It is not blocked, just queued.
+- ⚠️ Sequence when it runs: `next build` REGENERATES `.next/standalone` and discards `static/` and `public/`, so `ops/storefront-deploy.sh` must run after it, and `ops/storefront-verify.sh` (wired as ExecStartPre) will refuse the service start if it did not. That is exactly how the styling was lost earlier today.
