@@ -26,7 +26,9 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 ## Buyer-facing breakage
 - F-27: add-to-cart returns 500 on an offer with no price in the cart currency, and switching an existing cart's region 500s the same way.
 - Five storefront surfaces advertise mechanisms that do not exist (`/wanted`, `/price-drops`, `/live`, `/flash-deals`, `/make-an-offer`).
-- Buyers receive nothing after ordering: 0 notifications against 62 orders, and no provider configured.
+- ~~Buyers receive nothing after ordering~~ — order confirmation built (`bef2259a`); still needs SENDGRID credentials and a sender domain before anything actually leaves the box.
+- The `notification` table has no `content` column, so what was sent is never persisted — there is no delivery audit trail to reconstruct.
+- Notification retry only fires on a prior `failure`; a row left `pending` by a crash between commit and update is treated as sent and never retried.
 - An escalated price proposal is invisible to both sides — the buyer is told "no deal" and `packages/vendor` has no proposal UI at all.
 
 ## Catalogue
