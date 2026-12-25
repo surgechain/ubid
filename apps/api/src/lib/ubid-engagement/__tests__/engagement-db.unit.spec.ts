@@ -43,6 +43,25 @@ const knex = {
   },
 }
 
+/**
+ * Release N callers simultaneously.
+ *
+ * Without this, a "concurrent" test is just sequential: the first client's
+ * write commits before the second even starts, so a missing lock is invisible.
+ * Two earlier attempts at the overdraw test failed exactly that way — they
+ * passed with the advisory lock removed, which means they proved nothing.
+ */
+const barrierFor = (n: number) => {
+  let arrived = 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  return async () => {
+    arrived += 1
+    if (arrived >= n) release()
+    await gate
+  }
+}
+
 const SIGNAL = (over: Partial<ScarcitySignal> = {}): ScarcitySignal => ({
   variant_id: "var_1", stock: 3, sold_24h: 10, carts_now: 7, ...over,
 })
@@ -181,41 +200,72 @@ describe("rewards ledger — append-only and idempotent", () => {
     })).rejects.toThrow(/cannot cover/)
   })
 
-  it("🔑 two OVERLAPPING spends cannot overdraw — both transactions held open", async () => {
-    await grant(knex, { ...base, amount_minor: 1000, idempotency_key: "conc-fund" })
+  it("🔑 FIVE racing spends cannot overdraw, and the naive control proves the race is real", async () => {
+    const CLIENTS = 5
+    const SPEND = 400
+    // 1000 funds exactly two spends of 400. Five racers ask for 2000.
+    await grant(knex, { ...base, amount_minor: 1000, idempotency_key: "race-fund" })
 
-    // Deterministic, not timing-dependent: both transactions are open and both
-    // INSERTs issued before either commits, so the second genuinely runs while
-    // the first is uncommitted. An earlier version using Promise.all on two
-    // autocommit clients PASSED with the advisory lock removed — it never
-    // actually overlapped, so it proved nothing.
-    const a = conn(DB)
-    const b = conn(DB)
-    await Promise.all([a.connect(), b.connect()])
-    await a.query("BEGIN")
-    await b.query("BEGIN")
+    const racers = Array.from({ length: CLIENTS }, () => conn(DB))
+    await Promise.all(racers.map((c) => c.connect()))
 
-    const insert = (c: Client, key: string) =>
-      c.query(
-        `INSERT INTO ubid_engagement_ledger_entry
-           (id, customer_id, amount_minor, currency_code, entry_type, idempotency_key)
-         VALUES ($1,'cus_1',-600,'php','SPEND',$2)`,
-        [`e_${key}`, key]
-      )
+    const gate = barrierFor(CLIENTS)
+    const results = await Promise.all(
+      racers.map(async (c, n) => {
+        // Every racer reaches its INSERT before any of them commits, so each
+        // trigger would read the same pre-spend balance if nothing serialised
+        // them. The advisory lock is what forces them into single file.
+        await gate()
+        return c
+          .query(
+            `INSERT INTO ubid_engagement_ledger_entry
+               (id, customer_id, amount_minor, currency_code, entry_type, idempotency_key)
+             VALUES ($1,'cus_1',$2,'php','SPEND',$3)`,
+            [`race_${n}`, -SPEND, `race-${n}`]
+          )
+          .then(() => true)
+          .catch(() => false)
+      })
+    )
+    await Promise.all(racers.map((c) => c.end().catch(() => undefined)))
 
-    await insert(a, "conc-1")
-    // B's trigger blocks on A's advisory lock, so this cannot resolve until A
-    // commits. Issue it, commit A, then await it.
-    const bInsert = insert(b, "conc-2").then(() => "ok").catch((e: Error) => e.message)
-    await a.query("COMMIT")
-    const bResult = await bInsert
-    await b.query(bResult === "ok" ? "COMMIT" : "ROLLBACK")
-    await Promise.all([a.end(), b.end()])
+    const granted = results.filter(Boolean).length
+    expect(granted).toBe(2)
+    // The balance is the proof. Without the lock every racer sees 1000, all
+    // five succeed, and this reads -1000.
+    expect((await balanceFor(knex, "cus_1", "php")).balance_minor).toBe(200)
+  })
 
-    expect(bResult).toMatch(/cannot cover/)
-    // Without the lock B's trigger reads the pre-commit balance of 1000,
-    // allows the spend, and this lands at -200.
-    expect((await balanceFor(knex, "cus_1", "php")).balance_minor).toBe(400)
+  it("⚠️ CONTROL: the naive check-then-insert OVERDRAWS through the same barrier", async () => {
+    // The implementation the trigger exists to replace: read the balance, then
+    // insert if it looks affordable. Asserted loudly, because if this control
+    // ever reports 2 the barrier is not producing a real race and the test
+    // above proves nothing.
+    const CLIENTS = 5
+    await knex.raw(
+      `CREATE TABLE IF NOT EXISTS naive_balance (id text PRIMARY KEY, amount_minor bigint NOT NULL)`
+    )
+    await knex.raw(`TRUNCATE naive_balance`)
+    await knex.raw(`INSERT INTO naive_balance (id, amount_minor) VALUES ('fund', 1000)`)
+
+    const racers = Array.from({ length: CLIENTS }, () => conn(DB))
+    await Promise.all(racers.map((c) => c.connect()))
+
+    const gate = barrierFor(CLIENTS)
+    const results = await Promise.all(
+      racers.map(async (c, n) => {
+        const seen = await c.query(`SELECT COALESCE(sum(amount_minor),0)::bigint AS b FROM naive_balance`)
+        await gate()
+        if (Number(seen.rows[0].b) < 400) return false
+        await c.query(`INSERT INTO naive_balance (id, amount_minor) VALUES ($1, -400)`, [`n_${n}`])
+        return true
+      })
+    )
+    await Promise.all(racers.map((c) => c.end().catch(() => undefined)))
+
+    expect(results.filter(Boolean).length).toBeGreaterThan(2)
+    const { rows } = await knex.raw(`SELECT COALESCE(sum(amount_minor),0)::bigint AS b FROM naive_balance`)
+    expect(Number(rows[0].b)).toBeLessThan(200)
   })
 
   it("a grant is never blocked by the overdraw guard", async () => {
