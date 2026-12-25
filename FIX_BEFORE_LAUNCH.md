@@ -133,7 +133,7 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 
 ### Open, highest first
 - 🛑 **The raise-then-drop spike still works on the live data shape.** All 3,454 history rows are BASELINE, so there is no legitimately lower observed price to be the reference, and the spike becomes it: base 1000 → 9999 → promo 950 advertises "was ₱9999, −90%". Needs a dwell requirement in `referencePriceFor`, not just the lowest-price rule.
-- 🛑 **Parallel spends overdraw the rewards ledger.** `balanceFor` then INSERT, no transaction, no lock, and the balance is a view so the database cannot backstop. Two concurrent spends of 600 against 1000 both pass.
+- ⚠️ **Rewards overdraw: guarded but NOT proven.** A BEFORE INSERT trigger takes an advisory lock and refuses an overdrawing SPEND; verified sequentially against the live DB (second spend refused, balance stayed 400). But I could not write a test that fails when the lock is removed — two attempts both passed without it. The sequential refusal is proven; the concurrency guarantee is not. Needs a test that actually bites before this is called closed.
 - 🛑 **Wanted's abuse caps are racy** under READ COMMITTED — both the subquery and the trigger count a snapshot excluding the concurrent uncommitted row, so K parallel requests overshoot by K−1. The response cap is protected only by accident, via a unique index. Needs `pg_advisory_xact_lock` in the trigger.
 - The Wanted moderation migration is unapplied, so there is no hourly cap live and `removePostByOperator` would fail.
 - Spin/check-in write their row and their grant non-atomically: a crash between them consumes the period and pays nothing, and the replay path reports a credit from the prize table rather than the ledger.
