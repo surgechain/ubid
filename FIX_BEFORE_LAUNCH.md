@@ -93,3 +93,15 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - A parcel attested with `seller_id: null` skips the owner check in `book()` and the mix check in `combineParcels`.
 - `quote.ts` quantity handling: `NaN` silently drops a line item (under-pricing it); `Infinity` loops unbounded.
 - `ph-booking-via-provider.spec.ts` still encodes the pre-`fe522a6e` contract (seller/order on `data`) and cannot start — wrong provider ids too.
+
+## D-1 Wanted review (2026-12-25)
+- 🛑 **Spam and harassment have no remedy.** No post cap, no rate limit, no takedown route, and `REMOVED` is explicitly refused as a state. The one-active-response constraint bounds only ACTIVE, so a seller can respond → buyer DECLINEs → respond again, unbounded. One flooder pushes real posts off the board and phishing text reaches every seller. Today the only fix is psql.
+- Closing a post does not freeze it: a seller can edit their price on a FULFILLED post and a buyer can ACCEPT on a CLOSED one.
+- No upper bound on budget or quantity: `1e300` becomes a 500, and `9007199254740993` is silently stored as `...992` — a figure nobody typed. `true` coerces to quantity 1.
+- Hiding `customer_id` is cosmetic against off-platform contact: `message` and `description` carry phone numbers and URLs freely in both directions.
+- `close` silently maps any unrecognised `outcome` to CLOSED, undercounting the success metric.
+- `pending_approval` sellers can read every want and every budget.
+- 🔑 **The privacy claim was untested.** The 31 assertions probe ownership, not privacy — the only privacy check is a column-name blacklist, and because the view whitelists columns, widening it to `p.*` still passes 31/31.
+
+## Systemic (2026-12-25)
+- 🛑 **Nothing reconciles hand-run `ops/migrations/` SQL against the live schema.** Two migrations were committed-and-depended-upon but never applied in a single session (shipping seller-scope; Wanted). Unit specs cannot catch it: they build their own scratch database and apply the migrations themselves, so they test the schema the code expects, never the one that exists. Both now applied; a guard is being built. `2026-12-25-ubid-ph-vat.sql` remains deliberately withheld.
