@@ -83,6 +83,60 @@ re-derived wrongly later:
 
 ---
 
+## 0.2 Audit of this document against its own rules — 2026-12-25
+
+The board has stated amendment rules since it was created and **nobody had ever tested it
+against them.** All 78 items across 75 cards were enumerated.
+
+**Rule 2 — an item without a success metric "cannot be prioritized and should not be
+scheduled".** **25 items (22 cards) fail**, every one of them for the missing success
+metric: C-14, D-11, F-1…F-4, F-16, F-17, F-21, F-25…F-40. The pattern is plain — **every
+card added after the original drafting omitted it.** Metrics were added on 2026-12-25 for
+F-38, F-39, F-40, S-6 and F-18; **the remaining 20 still cannot be scheduled under the
+board's own rule.** This is why the launch blocker and the security lane are absent from §7.
+
+**Rule 1 — a status may only change with an evidence line.** **12 items assert a status
+with none; 9 of those claim BUILT / PROVEN / FROZEN / FIXED / CLOSED** — F-1…F-4
+(`PROVEN / FROZEN`, deferring to "See S-1, S-2, S-3, C-2"), C-14, F-35, F-37, F-25, F-39.
+**All 27 commit hashes cited in this document resolve — zero dangling commits.** The
+failure is the opposite one: **the fix commits that exist are uncited** — `8fdef7c0`
+(F-39), `4be1dc3c` (C-14), `a2489d06` (F-35/F-30), `6c8ca814` (F-34/F-37), `5c03ba77` (F-29).
+
+**🚨 F-21 and F-22 both assert something that is false right now.**
+`packages/vendor/dist/extension-targets.js` is **absent**, while `packages/vendor/dist`
+exists — so F-22's "12/12 packages build from the restore" does not hold today, and the
+Seller Center cannot be rebuilt from the current tree. **This is the exact trap this
+document already documents**: `PRESERVATION.md:218` and §F-22 warn that `tsup` can complete
+while `generate:targets` does not, and say to verify this file "before trusting any app
+build". **It sprang on 2026-12-25** when `@mercurjs/admin` died with
+`ERR_WORKER_OUT_OF_MEMORY`. The *served* `/seller` is unaffected — `apps/vendor/dist` is a
+prior artifact and still returns 301 — so this is a rebuild blocker, not an outage.
+**`packages/core/dist` is also absent.**
+
+**🚨 F-22's remote claim does not hold on this machine.** `github.com/surgechain/ubid` is
+**not a remote in this repository** (`origin` is upstream `mercurjs/mercur` only), and the
+recorded figures no longer match: **194 tags, not 156; 46 uBid commits, not 27/28.** Under
+owner direction the source was instead preserved on 2026-12-25 as a verified, restore-tested
+`--all` bundle — see §8.
+
+**Vocabulary drift** six engine names are in use on 11 cards — `Logistics`, `Ops`, `Money`,
+`Checkout`, `Merchandising`, `Security` — and **§0 defines only four**.
+
+**⛔ Live systems with no card at all.** Named so they are not mistaken for out-of-scope:
+**tax/VAT** (7 tax regions, **0 rates — no PH VAT on any order**), **promotions** (2 live
+rows pricing carts), the **commission engine** (commission lines written against every
+order), **buyer-initiated returns/claims**, **customer groups** (F-39's PII-leak surface),
+**product attributes**, **seller registration/KYC**, and **ADR-001's domain/brand
+decisions**. Tax is the one that should worry a reader: a Philippine marketplace charging
+no VAT is a compliance question, not a backlog item.
+
+**Stale line references corrected in this pass**, recorded because F-40 exists to catch
+exactly this: `ubid-carrier-fulfillment.ts:143` → `:149`, `repo.ts:118` → `:125`,
+`ADR-010 §6.1` (no such section), and `grep -c fulfillment apps/api/medusa-config.ts → 0`
+(now **7**, since F-34 registered the module).
+
+---
+
 # 1. SUPPLY — get products and sellers onto uBid
 
 ### S-1 · Canonical product architecture (one product, many seller offers)
@@ -131,7 +185,27 @@ re-derived wrongly later:
 - **Do not cross** `apps/vendor` ships `packages/vendor`'s **dist** — rebuild it first or the edit silently never ships (see F-21).
 
 ### S-6 · Product matcher (first-class, shadow mode first)
-- **Status** `DESIGNED (UNVERIFIED — design not in this repository)` · **Engine** Supply
+- **Status** `BUILT AND WIRED · NEVER RUN` — **corrected 2026-12-25.** The previous status
+  `DESIGNED (UNVERIFIED — design not in this repository)` was read as "nothing exists". The
+  opposite is nearer the truth: **only the design document was missing.**
+- **Evidence** `apps/api/src/lib/ubid-import/matcher.ts` (GTIN-first, built 2026-09-02),
+  called by **both** import paths — `apps/api/src/api/vendor/imports/route.ts:6` and
+  `apps/api/src/lib/ubid-shopify/ingest.ts:3`; proposal record migrated at
+  `ops/migrations/2026-09-02-ubid-import-schema.sql:59-70`. Design now at
+  [`ADR-012`](./ADR-012-product-matcher.md), satisfying amendment rule 3.
+- **🚨 It has never run on anything.** `ubid_import_job`, `ubid_import_item` and
+  `ubid_import_event` are **0 rows each** (probed 2026-12-25). The 193 multi-seller variants
+  were **seeded, not matched** — all 1,107 offers created 2026-09-02 by 5 sellers, and
+  `offer.sku ≠ variant.sku` on all 1,107.
+- **🚨🚨 Its decisive tier matches nothing.** **0 of 250 live variants carry ean, upc or
+  barcode.** GTIN is the only auto-grade path. Attribute vectors are also impossible: no
+  `brand` column on `product`, 22 attribute values in total. So the matcher as built can
+  only ever reach its title tier on this catalogue.
+- **⛔ A live hole in FROZEN ADR-002 invariant 7 (M-1)** accepting an `AMBIGUOUS` row with no
+  variant chosen silently attaches it to the machine's top guess
+  (`apps/api/src/api/vendor/imports/[id]/items/[itemId]/route.ts:96` + `commit.ts:87-88`).
+- **Success metric** Proportion of imported rows matched correctly, measured against a
+  human-adjudicated sample — **no denominator exists today**, because nothing has been imported.
 - **Evidence** Recorded in agent memory as the approved import architecture rev 2 (A/B/C/D approval model, matcher first-class, shadow mode first). **No ADR exists in `docs/ubid/`.** This is an evidence gap of exactly the kind this roadmap was created to close.
 - **Depends on** S-4, S-5
 - **Objective** Two sellers listing the same real item land on the same product, automatically.
@@ -213,7 +287,7 @@ It answers: *"Before I buy this somewhere else, can uBid get me a better deal?"*
 
 ### C-1 · Buy Now
 - **Status** `BUILT` (checkout proven; **money rails are not real** — see F-9) · **Engine** Comparison / Foundation
-- **Evidence** `ops/acceptance/two-seller-checkout.py`; 111 orders; payment provider is `pp_system_default` (manual) only.
+- **Evidence** `ops/acceptance/two-seller-checkout.py`; **62 live orders** (corrected 2026-12-25); payment provider is `pp_system_default` (manual) only.
 - **Depends on** F-6, F-9
 - **Objective** The dominant, unambiguous path to purchase.
 - **Success metric** Buy Now conversion stays dominant over every negotiation path.
@@ -291,7 +365,10 @@ It answers: *"Before I buy this somewhere else, can uBid get me a better deal?"*
 - **Success metric** Sell-through during a deal window versus the same offer outside it.
 - **Rulings required** **Commission**: commission bases on `item.subtotal` (`packages/core/src/modules/commission/service.ts:211`), so a flash price cuts uBid's take proportionally — a commercial decision. Also: precedence against Deal Check, and whether flash-priced offers can be bargained at all.
 - **Do not cross** A strikethrough must come from **recorded price history, never a seller-entered field**. An expired deal must not still price a plain cart read (known defect in the design work).
-- **Action** Promote the memory-held design to an ADR before scheduling.
+- **✅ Action discharged 2026-12-25** the design is now [`ADR-013`](./ADR-013-flash-deals.md),
+  satisfying amendment rule 3. C-9 is schedulable once its three rulings are made.
+- **🔑 It is less work than the card implies** C-12 and C-14 already built the read layer;
+  C-9 is mostly a vendor write path plus a buyer surface — **and the wiring C-14 never got**.
 
 ### C-14 · Merchandising price resolution  ✅ **BUILT — the technical half of C-9**
 - **Status** `BUILT (credential-free, ruling-free)` · **Engine** Comparison / Merchandising
@@ -532,7 +609,7 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ### F-6 · Checkout
 - **Status** `BUILT / PROVEN (mechanically)` · **Engine** Foundation
-- **Evidence** `two-seller-checkout.py`; 111 orders; negotiated-price checkout proven.
+- **Evidence** `two-seller-checkout.py`; **62 live orders** (corrected 2026-12-25); negotiated-price checkout proven.
 - **Depends on** F-9
 - **Objective** A purchase completes correctly across multiple sellers.
 - **Success metric** Real completed orders with money moved.
@@ -557,7 +634,7 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ### F-9 · Payments  ⚠ **HARDEST GAP ON THE BOARD**
 - **Status** `NOT STARTED (production)` · **Engine** Foundation
-- **Evidence** `payment_provider` contains **`pp_system_default` only** — Medusa's manual provider. No Stripe, no PayPal, no local PH rails (GCash/Maya/bank transfer). All 111 orders are manual-provider test orders.
+- **Evidence** `payment_provider` contains **`pp_system_default` only** — Medusa's manual provider. No Stripe, no PayPal, no local PH rails (GCash/Maya/bank transfer). All **62 live orders** are manual-provider test orders (corrected 2026-12-25).
 - **Depends on** —
 - **Objective** uBid can take money.
 - **Success metric** One real buyer pays one real seller.
@@ -596,14 +673,15 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 ### F-13 · Logistics / fulfillment  ▶ **LANE OPEN — ADR-010**
 - **Status** `PLUMBING EXISTS · NOTHING SHIPPABLE` · **Engine** Foundation
 - **Evidence** `fulfillment_provider` = `manual_manual`; **0 fulfillments, 0
-  returns** across **111 orders** that all selected a shipping method.
+  returns** across **62 live orders** that all selected a shipping method (corrected 2026-12-25).
 - **Audited 2026-09-04 (ADR-010).** Mercur already provides the entire
   fulfillment data model — seller-scoped fulfillment sets, service zones,
   shipping options and rules, fulfillment/shipment/return routes, and Seller
   Center + storefront UI. **uBid needs no fulfillment plumbing of its own.**
   What it lacks is a carrier, an origin address, and shippable product data.
 - **🔑 Structural fact the lane rests on** `order_order_seller_seller` =
-  111 links / 111 orders / **0 orders spanning two sellers**. A multi-seller
+  **62 links / 62 live orders** / **0 orders spanning two sellers** (figure corrected
+  2026-12-25; **the conclusion was re-probed and survives** — still zero). A multi-seller
   cart is *already* split one order per seller, so per-seller shipments are the
   natural unit — the same structure the payments allocation loader uses.
 - **Depends on** F-6 · spawns **F-30, F-31, F-32**
@@ -858,6 +936,11 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ### 🚧 F-38 · PHP prices are invented FX  🛑 **LAUNCH BLOCKER**
 - **Status** `LAUNCH GATE — owner ruling 2026-12-25` · **Engine** Supply / Comparison
+- **Evidence** live-DB probe 2026-12-25: **1,112 PHP prices at exactly `56.0000 ×` their
+  USD source, zero variance**; clone stated in `ops/migrations/2026-09-02-php-offer-price-rules.sql`.
+- **Success metric** Every PHP price on a buyer-visible surface traces to either a
+  seller-entered price or a recorded FX rate carrying its source and date. Today: **~102 of
+  ~1,214**.
 - **🚨 Evidence** Of the live PHP prices, **1,112 are exactly `56.0000 ×` their USD
   source — a single ratio with zero variance across all 1,112 rows**, which only a
   hardcoded multiplier produces. `ops/migrations/2026-09-02-php-offer-price-rules.sql`
@@ -869,6 +952,11 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   `substantiateDiscount` refuses a BASELINE as a "was". **So the fabricated numbers
   cannot be laundered into a discount claim.** This is the 🔑🔑 guard in C-12 earning its
   keep on a case it was not written for.
+- **⚠️ CORRECTED 2026-12-25 — the containment is narrower than first reported.** The guard
+  refuses a BASELINE as a "was"; it does **not** refuse a real change *away from* one. A
+  seller who nudges a cloned ₱56× price and then runs a deal produces a **"substantiated"
+  discount off invented FX.** My earlier "cannot be laundered" held only while nobody edits
+  these prices. **C-9 is the first card that can trip it** (ADR-013 §7).
 - **⛔ THE LAUNCH GATE** PHP prices must come from **real seller-set prices, or a real FX
   source with a recorded rate and date. Never a hardcoded multiplier.** uBid does not
   launch with cloned prices on the storefront.
@@ -882,7 +970,13 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 ---
 
 ### 🔒 F-39 · Cross-seller writes across the vendor API  🚨 **1 FIXED · 14 OPEN (ALL UPSTREAM)**
-- **Status** `AUTHORIZATION` · **Engine** Foundation / Security
+- **Status** `1 FIXED · 14 OPEN` · **Engine** Foundation / Security
+- **Evidence** fix at **`8fdef7c0`** (branch `fix/variant-shipping-seller-isolation`, not
+  merged, **migration not applied to any database**); audit and review recorded in this
+  directory; live-DB probe 2026-12-25 — 1,107 offers / 250 variants / **193 multi-seller**.
+- **Success metric** Zero routes in either vendor tree that write a resource the caller
+  does not own, demonstrated by a cross-seller denial test per route — not by inspection.
+  Today: **1 of 15 proven**, by 8 mutation controls.
 - **The defect class** a route resolves a *legitimate, authenticated* seller id and then
   fails to check that **the resource it writes belongs to that seller**. Not header
   spoofing: core's `ensureSellerMiddleware` (`packages/core/src/api/vendor/middlewares.ts`,
@@ -912,7 +1006,11 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
   `sales-channels/:id/products` (**`add` checked, `remove` not** — delists a seller from
   the storefront); `collections/:id/products`; `customer-groups/:id/customers` (**write
   becomes a cross-seller PII leak via read-back**); `inventory-items/:id/location-levels`.
-  Full table: `vendor-route-authz-audit.md`.
+  **Full table: [`F-39-VENDOR-ROUTE-AUTHORIZATION-AUDIT.md`](./F-39-VENDOR-ROUTE-AUTHORIZATION-AUDIT.md)**
+  (196 routes, 175 write handlers, 161 OK / 14 VULNERABLE / 0 unresolved) and the
+  different-family review of the fix: [`F-39-ADVERSARIAL-REVIEW.md`](./F-39-ADVERSARIAL-REVIEW.md).
+  🚨 **This card originally cited a path that existed only in an agent scratchpad** — F-26's
+  defect, authored inside the card for F-40. Both documents are now in the repository.
 - **🔑🔑 The recurring tell is ASYMMETRY** — one branch scoped and its sibling not
   (`delete` vs `create`, `remove` vs `add`) — and **`created_by: sellerId` used purely as
   an audit stamp**, which is precisely the role `source_ref` played in the fixed defect.
@@ -924,6 +1022,10 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ### 🔎 F-40 · Claims of delegation that no call path reaches  ▶ **AUDIT LANE OPEN**
 - **Status** `AUDIT LANE — owner ruling 2026-12-25` · **Engine** Foundation
+- **Evidence** three confirmed instances at open — F-26, F-31, and **C-14** (see below).
+- **Success metric** Every "runs through / delegates to / owns" claim in the docs and
+  comments either has a proven call path from a real entry point, or is listed here as
+  unreachable. Today: **3 found, 0 repaired.**
 - **Why it exists** F-26 (a payout pipeline the docs described and the code lacked) and
   F-31 (a provider whose comment claims it delegates booking, and does not) are the same
   defect wearing different clothes: **prose asserting a wiring nobody verified.** Both were
@@ -934,6 +1036,12 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 - **🔑 The method matters more than the list.** A test that imports the function it is
   proving cannot show anything delegates to it. The call path has to start where a request
   actually arrives.
+- **🚨 Third instance, found 2026-12-25: C-14 is wired to nothing.** `effectivePriceFor`,
+  `displayPriceFor`, `expiredButActiveLists` and `sweepExpiredPriceLists` appear **only in
+  their own test file** — no store route, no component, no scheduled job
+  (`apps/api/src/jobs/` has no merchandising job; `ubid-payment-sweep.ts` is the
+  precedent). The board calls C-14 "BUILT — the technical half of C-9". It is built and
+  **unreachable**. Three instances in three different lanes is the argument for this lane.
 - **Known entries at open** F-31's provider comment (confirmed unreachable) and ADR-010's
   §10.2 claim. F-18's audit adds a third: **ADR-010 §7's "RTS ⇒ seller notified"** — the
   stock decision is recorded, the seller is not notified **and cannot be**, because the only
@@ -970,6 +1078,24 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 - **Evidence** Vendor route ownership enforcement (C-5); `/store/deal-check` and `/vendor/bargaining-mandate` refuse correctly (400 / 401); panels ship `disable:true`.
 - **Do not cross** Every vendor route resolves authority from the record's owner, never from the request.
 - **Rulings required** None.
+
+### F-18 · Notifications  ▶ **ADR-011 WRITTEN**
+- **Design** [`ADR-011`](./ADR-011-notifications.md) (2026-12-25, DESIGN ONLY).
+- **🚨 Not Demand-only — it blocks two FROZEN Comparison baselines.** `ubid-bargain/dealcheck.ts:167-172`
+  returns `NO_DEAL` to the buyer while leaving the proposal **OPEN** for a human seller —
+  "deliberately indistinguishable from a decline, in body and in timing". There is therefore
+  **no in-band channel by which a buyer can ever learn the seller accepted**, and both
+  ESCALATE rules are the default state of any seller without a mandate. **C-3, C-4 and C-7
+  are frozen and depend on F-18**; this card records `Depends on —`.
+- **🚨 Configuring a provider alone sends nothing.** Core's subscriber keys `order.created`;
+  Mercur emits `order.placed` with an **array** payload
+  (`complete-cart-with-split-orders.ts:574-579`). `order.created` is emitted nowhere.
+- **🔑 Cost is lower than feared, but not 1.** `@medusajs/notification-sendgrid@2.18.0` is
+  already in `node_modules` — zero new dependencies. But **consent has no artefact anywhere**
+  (no column, no UI, no suppression list) and Medusa provides none, and **0 phone numbers
+  exist**, so SMS/Viber has no addressee independent of transport.
+- **Success metric** A buyer receives an order confirmation for every placed order, and an
+  escalated price proposal reaches both parties. Today: **0 notifications against 62 orders.**
 
 ### F-18 · Notifications
 - **Status** `NOT STARTED (production)` · **Engine** Foundation / Demand enabler
@@ -1423,12 +1549,48 @@ justifies changing the roadmap.
 
 ### 6.1 Engine balance
 
+> 🚨 **AUDITED 2026-12-25 — this table was wrong, and §7 is computed from it.**
+> It accounted for **61 of 78 items**. It omitted **C-14** and **F-13 plus all of
+> F-25…F-40** — the entire logistics lane, the FX launch gate and the authorization
+> lane. It counted **C-12 as "not started"** while three other sections record it
+> running in production, and listed **F-22 durability as "not started"** while its own
+> card, §6.3 and §7 all say CLOSED.
+>
+> **Why this is the most serious defect on the board.** §6.2 answers the board's central
+> strategic question from these counts, and §7 states its scores are derived "from the
+> evidence above". So the one artifact meant to support a prioritization decision was
+> computed from a table blind to **every item §6.3 calls a launch blocker**. A reader
+> following the board would have prioritized C-12 (already shipped) and F-22 (already
+> closed), and would never have seen **F-38, F-39, F-30 or F-31**.
+>
+> Corrected below. Row 4 is split because F-25…F-40 were opened after the original
+> drafting and do not sit cleanly in these buckets; they are listed by state rather than
+> forced into a column.
+
 | Engine | Frozen | Built | Designed | Recorded / Not started | Buyer-facing surfaces that are placeholders |
 |---|---|---|---|---|---|
-| **Supply** | 6 (S-1…S-5, S-7) | — | 1 (S-6, design not in repo) | 6 | 0 |
-| **Comparison** | 6 (C-2…C-7) | 2 (C-1, C-11) | 2 (C-8 parked, C-9) | 3 | 2 (`/flash-deals`, `/make-an-offer`) |
-| **Demand** | **0** | 2 shells (D-4, D-5) | **0** | 9 | 3 (`/wanted`, `/price-drops`, `/live`) |
-| **Foundation** | 8 (F-1…F-4, F-7, F-16, F-17, F-21) | 7 (several unproven) | 0 | **9 not started, incl. payments, payouts, notifications, search, analytics, durability** | — |
+| **Supply** (13) | 6 (S-1…S-5, S-7) | **1 (S-6 — built and wired, never run; see ADR-012)** | — | 6 | 0 |
+| **Comparison** (14) | 6 (C-2…C-7) | **4 (C-1, C-11, C-12 running, C-14 built-but-unreachable)** | 2 (C-8 parked, C-9 — now ADR-013) | **2** | 2 (`/flash-deals`, `/make-an-offer`) |
+| **Demand** (11) | **0** | 2 shells (D-4, D-5) | **0** | 9 | 3 (`/wanted`, `/price-drops`, `/live`) |
+| **Foundation** F-1…F-24 | 8 (F-1…F-4, F-7, F-16, F-17, F-21) | 7 (several unproven) | **1 (F-18 — now ADR-011)** | 8 not started, incl. payments, payouts, search, analytics | — |
+| **Foundation** F-25…F-40 (16) | — | — | — | — | — |
+
+**Foundation F-25…F-40, by actual state** — the lanes the table above never saw:
+
+| State | Items |
+|---|---|
+| ✅ Closed | F-25, F-26, F-29, F-34, F-36, F-37 |
+| 🔧 Built, data or wiring owed | F-30 (isolation fixed, catalogue data owed), F-35 |
+| 🚨 Open blocker | **F-31** (gate unwired), **F-32** (EU catalogue), **F-33** (mock-only) |
+| 🛑 Launch blocker | **F-38** (invented FX) |
+| 🔒 Security | **F-39** (1 fixed, 14 open upstream) |
+| ▶ Lane open | **F-40** (delegation claims) |
+| ⚠ Open / recorded | F-27 (add-to-cart 500), F-28 |
+
+**⚠️ §7's prioritization has NOT been recomputed against this correction.** Its ten
+candidates predate F-30…F-40 entirely. Treat §7 as stale until it is re-derived — and note
+that under amendment rule 2 the new items cannot be scheduled until the success metrics
+added on 2026-12-25 are accepted.
 
 ### 6.2 Are we overbuilding Comparison while Demand is empty?
 
@@ -1466,9 +1628,8 @@ longer engineering. It is catalogue breadth and money rails.
 11. 🚨 **The PH shipping lane is wired to nothing** — `bookShipment` has no production
     caller and nothing can mark an address serviceable. (F-31)
 
-**⚠️ Numbering note** F-38–F-40 are assigned here. The F-18 notifications draft
-(`F-18-findings.md`, not yet an ADR) independently proposed F-38–F-44 for notification
-defects; **those must be renumbered from F-41 when ADR-011 lands.**
+**⚠️ Numbering note** F-38–F-40 are assigned here. [`ADR-011`](./ADR-011-notifications.md)
+assigns **F-41…F-44** to notification defects; **those four are not yet carded on this board.**
 
 ---
 
@@ -1510,6 +1671,26 @@ a marketplace. **Ranking is not sequencing.**
 
 # 8. Frozen baselines register — do not modify without a ruling
 
+**🔒 Off-box source preservation — 2026-12-25.** Created under owner direction after §0.2
+found F-22's remote claim does not hold on this machine.
+
+| | |
+|---|---|
+| Bundle | `~/ubid-all-20261225.bundle` (`git bundle --all`) |
+| Size | 211,650,349 bytes |
+| SHA256 | `2391ebd1c046e5f084f540b92afb743f18ab701e4ae10d8650877703d3652348` |
+| Contents | 1,104 commits · 200 refs · 3 branches · 194 tags |
+| Tip | `8fdef7c0` on `fix/variant-shipping-seller-isolation` |
+| `git bundle verify` | exit 0 — "records a complete history" |
+| Restore-tested | cloned back to a bare repo; all three branch tips matched; `8fdef7c0` present with its diff |
+
+**🔑 Verify is not restore.** The bundle was proven by cloning it back out, not by trusting
+the verify — the same discipline PRESERVATION.md applied when it re-cloned from GitHub
+rather than believing a push report. **The bundle predates ADR-011/012/013**; it must be
+re-cut before it is treated as a complete snapshot.
+
+
+
 | Baseline | Commit | Freeze record | Assertions |
 |---|---|---|---|
 | uBid Storefront V1 | `aea77356` | approved baseline | — |
@@ -1537,6 +1718,9 @@ residual mandates.
 2. Adding an item requires an objective, a success metric and the rulings it needs.
    An item without a success metric cannot be prioritized and should not be scheduled.
 3. Promoting `DESIGNED (UNVERIFIED)` to `DESIGNED` requires the design to exist **in this
-   repository** as an ADR. Two items are waiting on this: S-6 and C-9.
+   repository** as an ADR. ~~Two items are waiting on this: S-6 and C-9.~~ **✅ Both
+   discharged 2026-12-25** — [`ADR-012`](./ADR-012-product-matcher.md) (S-6) and
+   [`ADR-013`](./ADR-013-flash-deals.md) (C-9). S-6's status was corrected in the same pass:
+   the code was built and wired all along; only the design was missing.
 4. When a lane freezes, its freeze record links here and this board is updated in the same
    commit — so the two never drift apart again.
