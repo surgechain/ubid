@@ -1,0 +1,10 @@
+2026-12-25 10:04 UTC — mercur-api restarted.
+  Reason: the service had been running since 2026-12-17, so every API change
+  made during this session was unreachable — F-27's 400-instead-of-500,
+  order-confirmation notifications, the F-30 measurement gate, the cart tax
+  hook, the engagement event writer, and all the /store/ubid engagement
+  routes. GET /store/ubid/wheel answered "Cannot GET" until this restart.
+  Batched: one restart covering every API change committed today.
+  Verified after: /health 200; /store/ubid/wheel returns published odds
+  totalling 100%; /store/ubid/scarcity and /store/ubid/deals/ending-soon
+  both answer. No other service touched.
