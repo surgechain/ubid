@@ -43,14 +43,17 @@ type ResolvableContainer = { resolve: (key: string) => unknown }
  *
  * Carried on the fulfillment's `data`, the same convention `calculatePrice`
  * already uses for rating context. Note what is NOT here: the origin and its
- * serviceability. Those are read from the database, because a caller able to
- * supply `SERVICEABLE` would walk straight past the F-31 gate.
+ * serviceability, nor the seller, order or destination. Those are read from
+ * the database or the order, because a caller able to supply `SERVICEABLE`
+ * would walk straight past the F-31 gate, and a caller able to supply a seller
+ * id could book on somebody else's verified origin.
  */
 type BookingData = {
-  ubid_seller_id?: string
-  ubid_order_id?: string
+  // Deliberately absent: the seller, the order and the destination. All three
+  // are derived from the ORDER, because `data` originates in the buyer's
+  // checkout selection. The origin and its serviceability are absent for the
+  // same reason, stated above.
   ubid_pickup_address_id?: string | null
-  ubid_destination?: Destination
   ubid_parcel?: Parcel
   ubid_quoted_amount_minor?: number | null
   ubid_quote_is_fallback?: boolean
@@ -198,7 +201,17 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     _context: Record<string, unknown>
   ) {
     this.carrier()
-    return data
+    // Strip the booking keys before they are persisted onto the shipping
+    // method. They are derived from the order at fulfillment time, so anything
+    // arriving here under those names came from the caller and must not be
+    // allowed to shadow the derived values later.
+    const cleaned: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(data)) {
+      if (!key.startsWith("ubid_")) {
+        cleaned[key] = value
+      }
+    }
+    return cleaned
   }
 
   async canCalculate(): Promise<boolean> {
@@ -282,17 +295,22 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
       seller_id?: string
       shipping_address?: OrderAddress | null
     }
-    const seller_id = ctx.ubid_seller_id ?? ord.seller_id
-    const order_id = ctx.ubid_order_id ?? ord.id
+    // 🔑🔑 `data` is the shipping method's data, which originates in the
+    // BUYER's checkout selection — it is caller-chosen, not trusted input.
+    // Whose shipment this is, which order it belongs to and where it goes are
+    // therefore taken from the ORDER only. Letting `data` win here would let a
+    // caller book against another seller's verified origin, occupy a victim's
+    // (order_id, seller_id) idempotency key so the victim's own fulfillment
+    // returns the attacker's waybill, and redirect the parcel.
+    const seller_id = ord.seller_id
+    const order_id = ord.id
     const service_code = ctx.service_code
-    const currency_code = ctx.currency_code ?? ord.currency_code
+    const currency_code = ord.currency_code ?? ctx.currency_code
 
-    // The order's own address is the destination unless one was supplied
-    // explicitly; a parcel has no equivalent fallback, because an invented
-    // weight produces a quote the carrier will not honour.
-    const derived = ctx.ubid_destination
-      ? { destination: ctx.ubid_destination, missing: [] as string[] }
-      : destinationFromOrderAddress(ord.shipping_address)
+    // The destination is the order's own address. There is no caller-supplied
+    // override, for the same reason the parcel has no fallback: an address or
+    // a weight nobody verified produces a shipment the carrier will not honour.
+    const derived = destinationFromOrderAddress(ord.shipping_address)
 
     const missing: string[] = []
     if (!seller_id) missing.push("a seller")
