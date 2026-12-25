@@ -25,8 +25,8 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - `bookShipment` gates the origin but never calls `validateDestination` — a booking can reach a carrier with an unvalidated destination.
 - Medusa's address cannot carry a PH barangay or region at all (three levels vs four); both are read from address metadata, which is not a validated source of truth.
 - `validateDestination` requires a region while `Destination.region` is typed optional — any destination without one fails despite the type.
-- F-30: 0 of 250 live variants have weight or dimensions (they are NULL, not 0), so no honest carrier rate call is possible.
-- F-30: all 50 live products carry unsourced seed weights a backfill must not overwrite or trust.
+- F-30: 0 of 250 live variants have weight or dimensions, so no honest carrier rate call is possible. A gate now REFUSES rather than guessing (`9c41ec65`), which means carrier shipping is unavailable until real measurements exist — the catalogue data is the remaining work.
+- F-30: the unsourced seed weights are on `product`, NOT `product_variant` (all 307 of those are NULL). A backfill aimed at product_variant finds nothing; one aimed at product would fan 50 product-level weights across 250 variants.
 - F-33: every carrier interaction to date is the deterministic mock; no real shipment, delivery or return has ever existed.
 - Storefront promises "quantity runs out" on deals; `price_list` has no quantity dimension.
 
@@ -64,8 +64,9 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 ## Found by review wave 2 (2026-12-25)
 
 ### Flash deals / honest pricing — the fabricated "was" is NOT closed
-- A seller can raise an offer's base price, publish a flash deal at the old price, and the public surface advertises `was 9000, -77%`. A price that existed for one HTTP round-trip becomes a 30-day "was". The PROMOTION gate added in `e5d1f1ee` is satisfied by a flash deal, so it narrowed nothing here. Needs a minimum-duration or lowest-prior-30-day (Omnibus) reference rule.
-- A deal 1 centavo under base yields `was_minor` with `discount_pct: 0` — a 0% strikethrough. Refuse it.
+- ~~A seller can raise base price then deal at the old price to advertise a fake discount~~ — closed (`519a15fd`): the reference is now the LOWEST prior price, so a spike can never be the reference.
+- ⚠️ **Still open — the introductory-price shape**: list at 9000, never drop, immediately discount to 1000, and the reference is legitimately 9000 because that is the base price a non-deal buyer pays. Needs a real duration requirement, or anchoring the window to `starts_at`.
+- ~~A deal 1 centavo under base yields a 0% strikethrough~~ — refused (`519a15fd`).
 - Every C-9 refusal is bypassable through the GENERIC price-list API: the deal is just a seller-linked `price_list`, and `POST /vendor/price-lists/:id` can set `ends_at: null`, a retroactive `starts_at`, resurrect an ended deal, or flip `type` to `override` so the cart charges ABOVE base while the reader still shows BASE. `prices/batch` with `rules:{}` drops the `offer_id` rule and prices every seller's offer on a shared variant.
 - Windows accept 1970 starts and +10y ends; edits move `starts_at` arbitrarily backwards.
 - Naive timestamps parse as server-local UTC; Philippine wall-clock is 8 hours off.
