@@ -140,20 +140,14 @@ export const SpinWheel = ({
         <div className="rounded-sm border bg-component p-6" data-testid="spin-wheel-ready">
           {compact ? null : (
             <h2 className="heading-sm mb-2 text-primary">
-              {mustSignIn
-                ? "Sign in to spin"
-                : canSpin
-                  ? "You have one spin"
-                  : "No spin available"}
+              {canSpin || mustSignIn ? "Spin the wheel" : "No spin available"}
             </h2>
           )}
-          <p className="label-md mb-5 max-w-[62ch] text-secondary">
-            {mustSignIn
-              ? "Free, one per account."
-              : canSpin
-                ? "Free, one per account."
-                : "This account has already used its spin."}
-          </p>
+          {!compact && !canSpin && !mustSignIn ? (
+            <p className="label-md mb-5 max-w-[62ch] text-secondary">
+              This account has already used its spin.
+            </p>
+          ) : null}
 
           {/* Above the controls, not under them: the refusal names what to do
               next, and the control that does it sits directly below. */}
@@ -169,8 +163,18 @@ export const SpinWheel = ({
                 href="/login"
                 className="inline-flex h-12 items-center rounded-sm bg-action px-6 text-sm font-semibold uppercase text-action-on-primary transition-colors hover:bg-action-hover"
                 data-testid="spin-wheel-signin"
+                /*
+                 * The visible word is "Spin": the owner wants a control, not a
+                 * sentence about accounts. The accessible name still says where
+                 * the click goes, because a spin is recorded against an account
+                 * and paid into that account's ledger — there is no anonymous
+                 * spin to hand out. Shortening the label is fine; concealing
+                 * where it leads is not.
+                 */
+                aria-label="Spin — sign in first"
+                title="Sign in first"
               >
-                Sign in to spin
+                Spin
               </LocalizedClientLink>
             ) : null}
 
