@@ -210,6 +210,12 @@ LEFT JOIN product_variant v  ON v.id = o.variant_id    AND v.deleted_at IS NULL
 LEFT JOIN product prod       ON prod.id = v.product_id AND prod.deleted_at IS NULL
 LEFT JOIN price_list pl      ON pl.id = p.price_list_id AND pl.deleted_at IS NULL
 WHERE p.currency_code = 'php'
-  AND p.deleted_at IS NULL;
+  AND p.deleted_at IS NULL
+  -- SIMULATED demo rows are excluded: their peso amounts are authored, carry no
+  -- foreign source, and are never offered to a real buyer as a real price.
+  -- Created by apps/api/src/scripts/seed-demo-storefront.ts; removed by
+  -- ops/demo/purge.sh. Including them would report a provenance gap that is not
+  -- one, which is the opposite of what this gate is for.
+  AND COALESCE(prod.metadata->>'is_demo', '') <> 'true';
 
 COMMIT;

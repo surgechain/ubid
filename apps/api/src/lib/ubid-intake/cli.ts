@@ -38,7 +38,11 @@ const main = async (): Promise<number> => {
     const owedMeasurements = await c.query(`
       SELECT o.seller_id, count(*)::int AS pairs
         FROM offer o
+        JOIN seller s ON s.id = o.seller_id
        WHERE o.deleted_at IS NULL
+         -- Demo rows are SIMULATED and are not work owed. See
+         -- apps/api/src/scripts/seed-demo-storefront.ts.
+         AND coalesce(s.metadata->>'is_demo','') <> 'true'
          AND NOT EXISTS (
            SELECT 1 FROM ubid_variant_shipping vs
             WHERE vs.seller_id = o.seller_id
@@ -57,6 +61,7 @@ const main = async (): Promise<number> => {
       SELECT s.id AS seller_id
         FROM seller s
        WHERE s.deleted_at IS NULL
+         AND coalesce(s.metadata->>'is_demo','') <> 'true'
          AND EXISTS (SELECT 1 FROM offer o WHERE o.seller_id = s.id AND o.deleted_at IS NULL)
          AND NOT EXISTS (
            SELECT 1 FROM seller_address a
