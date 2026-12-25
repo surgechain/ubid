@@ -54,6 +54,31 @@ export type Acknowledgement = {
  * changes its digest and the guard asks for it again, by design.
  */
 export const ACKNOWLEDGED_STATEMENTS: readonly Acknowledgement[] = [
+  // The engagement migrations assert their own prerequisites in a DO block
+  // before creating anything, so a migration applied out of order fails loudly
+  // instead of half-building a feature. They declare no object, so there is
+  // nothing for the guard to check — but they are acknowledged by digest so
+  // that EDITING one is noticed rather than silently losing coverage.
+  {
+    migration: "2026-12-25-ubid-alerts.sql",
+    digest: "d37bdd73294ed716",
+    why: "Dependency assertion: refuses unless ubid_engagement_flag exists. Creates nothing.",
+  },
+  {
+    migration: "2026-12-25-ubid-deal-calendar.sql",
+    digest: "7f8c57b99303ae49",
+    why: "Dependency assertion: refuses unless ubid_engagement_flag exists. Creates nothing.",
+  },
+  {
+    migration: "2026-12-25-ubid-referral.sql",
+    digest: "6ef89d97246160d9",
+    why: "Dependency assertion: refuses unless ubid_engagement_flag and ubid_engagement_ledger_entry exist. Creates nothing.",
+  },
+  {
+    migration: "2026-12-25-ubid-trending.sql",
+    digest: "eee4aa3c5fa6a49c",
+    why: "Dependency assertion: refuses unless ubid_engagement_flag and ubid_engagement_event exist. Creates nothing.",
+  },
   {
     migration: "2026-09-03-ubid-shopify-connector.sql",
     digest: "6dcda09f676ec6d1",
