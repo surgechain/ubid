@@ -56,7 +56,28 @@ export interface PickupOrigin {
 
 export interface Destination {
   country_code: string
-  region?: string | null
+  /**
+   * 🔑 REQUIRED, not optional — the type now says what the gate has always
+   * enforced.
+   *
+   * `validateDestination` refuses a destination without a region (it is in
+   * `PH_REQUIRED`), while this field was declared `region?: string | null`.
+   * A caller reading the type built a destination with no region, compiled
+   * cleanly, and was refused at the booking gate — the contradiction was
+   * discovered at runtime, per booking, instead of at the keyboard.
+   *
+   * The contradiction is resolved towards the STRICTER side on purpose. The
+   * other direction — teaching the validator to accept an absent region — would
+   * weaken a fail-closed gate on a routing level a PH courier actually sorts
+   * on, to make a type comfortable. `PickupOrigin.region` is already required
+   * for exactly the same reason, so the two halves of a route now agree.
+   *
+   * `validateDestination` still takes a `Partial<Destination>` and still
+   * refuses a missing region at runtime: an address arriving as JSON out of a
+   * request body or a JSONB column is not bound by this declaration, so the
+   * type is the compile-time half of the rule, never a substitute for it.
+   */
+  region: string
   province: string
   city_municipality: string
   barangay: string

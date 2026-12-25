@@ -27,7 +27,9 @@ import {
 import {
   CarrierNotConnected, getCarrier, listCarriers, NotServiceable,
 } from "../../../lib/ubid-shipping/carrier/base"
-import { validateDestination } from "../../../lib/ubid-shipping/origin"
+import {
+  assertDestinationUsable, validateDestination,
+} from "../../../lib/ubid-shipping/origin"
 import {
   parcelForSellerShipment, sellerShipmentFromLines, ShipmentItemsUnresolved,
   shipmentItemsForFulfillment,
@@ -91,38 +93,132 @@ type OrderAddress = {
 }
 
 /**
+ * ⛔ THE TWO ADDRESS LEVELS MEDUSA CANNOT HOLD, AND WHAT READING THEM FROM
+ * METADATA IS AND IS NOT WORTH.
+ *
+ * Medusa's address is three levels (country / province / city) and the PH
+ * hierarchy is four (region / province / city or municipality / barangay). The
+ * region and the barangay therefore have nowhere to live in the address table,
+ * and they are read from `address.metadata` — which is a free-form JSONB bag
+ * written by whatever created the address.
+ *
+ * Stated plainly, so nothing downstream mistakes this for verification:
+ *
+ *   What the checks below establish: that a value is PRESENT, is a string
+ *   rather than a number or an object silently coerced to one, is not blank,
+ *   carries no control characters, and is short enough to print on a label.
+ *
+ *   What they do not and cannot establish: that "Barangay Lahug" is a real
+ *   barangay, that it lies in Cebu City, or that anyone but the buyer ever
+ *   typed it. There is no PSGC dataset in this repository — the only PH
+ *   geography it holds is the 77 ISO 3166-2:PH province names behind
+ *   `scripts/ph-supply/provinces.ts`, which covers neither level in question —
+ *   so a membership check here would be an allow-list of our own invention,
+ *   exactly the thing `verification.ts` already refuses to accept as proof.
+ *
+ * ⚠️ So A CHECKOUT CHANGE IS STILL OWED. Shape is not a source: these fields
+ * belong in the checkout as first-class, required inputs — ideally selected
+ * from PSGC reference data so the barangay is chosen under its city rather than
+ * typed — and metadata is where they are read from until that exists. The
+ * checks below make a malformed value a NAMED refusal instead of a silent "",
+ * which is a better failure, not a verified address.
+ */
+const MAX_ADDRESS_FIELD_CHARS = 120
+
+/**
+ * Read one metadata-sourced address level.
+ *
+ * An absent value returns "" and is named by `validateDestination` as the
+ * missing field it is. A value that is PRESENT but unusable is reported as its
+ * own problem instead: `{ barangay: 1427 }` coerced to "" was indistinguishable
+ * from no barangay at all, so an operator was told the buyer left a field blank
+ * when in fact the checkout wrote the wrong type into it.
+ */
+const metadataAddressLevel = (
+  metadata: Record<string, unknown> | null | undefined,
+  key: "region" | "barangay"
+): { value: string; problem?: string } => {
+  const raw = metadata?.[key]
+  if (raw === undefined || raw === null) return { value: "" }
+  if (typeof raw !== "string") {
+    return {
+      value: "",
+      problem:
+        `destination.${key} (the order address metadata holds a ` +
+        `${Array.isArray(raw) ? "list" : typeof raw}, not a name)`,
+    }
+  }
+  // Checked by code point rather than by a control-character regex: a label is
+  // printed from this, and a newline or a NUL in an address line is a corrupt
+  // waybill, not a cosmetic issue.
+  const controlled = [...raw].some((ch) => {
+    const code = ch.codePointAt(0) ?? 0
+    return code < 0x20 || code === 0x7f
+  })
+  if (controlled) {
+    return {
+      value: "",
+      problem: `destination.${key} (control characters in the order address metadata)`,
+    }
+  }
+  const value = raw.trim().replace(/\s+/g, " ")
+  if (value.length === 0) return { value: "" }
+  if (value.length > MAX_ADDRESS_FIELD_CHARS) {
+    return {
+      value: "",
+      problem:
+        `destination.${key} (${value.length} characters; a courier label ` +
+        `carries at most ${MAX_ADDRESS_FIELD_CHARS})`,
+    }
+  }
+  return { value }
+}
+
+/**
  * Derive a destination from the order's own shipping address.
  *
- * The barangay is read from address metadata, where the checkout that captured
- * it puts it, and from nowhere else. A derived destination that fails
- * `validateDestination` is returned as `null` so the caller refuses and names
- * what is missing, rather than booking against a half-address.
+ * The region and the barangay are read from address metadata, where the
+ * checkout that captured them puts them, and from nowhere else — see the
+ * refusal-to-pretend above for exactly how much that is worth. A derived
+ * destination that fails `validateDestination`, or whose metadata holds
+ * something that is not an address line, is returned as `null` so the caller
+ * refuses and names what is wrong, rather than booking against a half-address.
  */
 export const destinationFromOrderAddress = (
   address: OrderAddress | null | undefined
 ): { destination: Destination | null; missing: string[] } => {
   if (!address) return { destination: null, missing: ["destination"] }
-  // ⚠️ Medusa's address has neither a barangay nor a PH region, and
-  // `validateDestination` requires both. They are read from the metadata the
-  // checkout captured them into — the only place they can honestly come from.
-  const str = (v: unknown) => (typeof v === "string" ? v : "")
-  const barangay = address.metadata?.barangay
+
+  const region = metadataAddressLevel(address.metadata, "region")
+  const barangay = metadataAddressLevel(address.metadata, "barangay")
+  const malformed = [region.problem, barangay.problem].filter(
+    (p): p is string => p !== undefined
+  )
+
   const candidate: Destination = {
     country_code: (address.country_code ?? "ph").toLowerCase(),
-    region: str(address.metadata?.region),
+    region: region.value,
     province: address.province ?? "",
     city_municipality: address.city ?? "",
-    barangay: str(barangay),
+    barangay: barangay.value,
     street_address: address.address_1 ?? "",
     postal_code: address.postal_code ?? "",
     contact_name: [address.first_name, address.last_name].filter(Boolean).join(" "),
     contact_phone: address.phone ?? "",
   }
   const v = validateDestination(candidate)
-  if (!v.ok) {
+  if (!v.ok || malformed.length > 0) {
+    // A field reported as malformed is not ALSO reported as missing: it was
+    // present, and telling an operator both is telling them one thing twice.
+    const blamed = new Set(malformed.map((p) => p.split(" ")[0]))
     return {
       destination: null,
-      missing: v.missing.map((f) => `destination.${f}`),
+      missing: [
+        ...malformed,
+        ...v.missing
+          .map((f) => `destination.${f}`)
+          .filter((f) => !blamed.has(f)),
+      ],
     }
   }
   return { destination: candidate, missing: [] }
@@ -275,6 +371,16 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
           "measured parcel itself is read from the seller's stored measurements"
       )
     }
+
+    // 🔑 The EXPLICIT destination path. This context arrives as JSON off
+    // `/store/shipping-options/:id/calculate`, so the `Destination` annotation
+    // above is a claim the caller makes, not one the type system checked: a
+    // body with `{ ubid_destination: { country_code: "ph" } }` satisfies it at
+    // runtime. Presence was all this asked for, which meant a route with no
+    // barangay and no region could be priced — and a buyer who is quoted ₱145
+    // for a route no courier can complete has been given a number that the
+    // booking gate will later refuse, after they have paid.
+    assertDestinationUsable(ctx.ubid_destination)
 
     // Who and what — from the cart. How heavy — from the database, below.
     const shipment = sellerShipmentFromLines(ctx.items, {

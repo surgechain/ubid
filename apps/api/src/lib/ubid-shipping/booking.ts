@@ -8,7 +8,7 @@
 
 import crypto from "crypto"
 
-import { assertOriginUsable } from "./origin"
+import { assertDestinationUsable, assertOriginUsable } from "./origin"
 import { BookingFailed, getCarrier, type BookRequest } from "./carrier/base"
 import type {
   Booking, Destination, Parcel, PickupOrigin, Serviceability, ShipmentState, SqlRunner,
@@ -93,6 +93,24 @@ export const bookShipment = async (knex: SqlRunner, input: BookInput): Promise<{
 }> => {
   // F-31 gate, before anything is written or any carrier is called.
   assertOriginUsable(input.seller_id, input.origin, input.origin_serviceability, input.origin_reason)
+
+  // 🔑 The OTHER end of the route, gated here and not only where a destination
+  // happens to be derived.
+  //
+  // `assertOriginUsable` guarded where the parcel is collected and nothing
+  // guarded where it goes. The provider's `destinationFromOrderAddress`
+  // validates what it derives from the order — but that is one caller. Any
+  // other caller of `bookShipment` (the lifecycle suite, a future workflow, a
+  // backfill) handed its destination straight to `carrier.book`, so a waybill
+  // could be bought for an address with no barangay: by Medusa's rules a
+  // complete address, by a PH rider's a street with no neighbourhood. The check
+  // is cheap and the gate belongs where the write and the carrier call are, so
+  // it runs for the derived path and the explicit one alike.
+  //
+  // Order matters: the origin gate stays FIRST, so a seller whose address was
+  // never verified is still refused with that reason rather than with whatever
+  // the buyer's address happens to be missing.
+  assertDestinationUsable(input.destination)
 
   if (!input.fulfillment_id) {
     throw new Error(

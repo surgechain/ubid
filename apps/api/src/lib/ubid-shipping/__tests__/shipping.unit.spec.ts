@@ -14,8 +14,9 @@ import {
   missingMeasurements, NotShippable, shippabilityReport, toParcel,
 } from "../shippability"
 import {
-  assertOriginUsable, InvalidOrigin, isValidPhPhone, isValidPhPostalCode,
-  missingOriginFields, normalizeOrigin, OriginNotServiceable, validateOrigin,
+  assertDestinationUsable, assertOriginUsable, InvalidDestination, InvalidOrigin,
+  isValidPhPhone, isValidPhPostalCode, missingOriginFields, normalizeOrigin,
+  OriginNotServiceable, validateDestination, validateOrigin,
 } from "../origin"
 import {
   decideTransition, isTerminal, mapStatus, UnknownCarrierStatus,
@@ -237,6 +238,54 @@ describe("F-31 — Philippine origin, four levels not three", () => {
     const n = normalizeOrigin({ ...ORIGIN, barangay: "  Barangay   Holy Spirit ", contact_phone: "0917 123-4567" })
     expect(n.barangay).toBe("Barangay Holy Spirit")
     expect(n.contact_phone).toBe("09171234567")
+  })
+})
+
+describe("F-31 — the destination is gated too, not only the origin", () => {
+  it("a complete PH destination validates", () => {
+    expect(validateDestination(DEST)).toEqual({ ok: true, missing: [] })
+    expect(() => assertDestinationUsable(DEST)).not.toThrow()
+  })
+
+  it("FAILS CLOSED: no destination at all", () => {
+    expect(() => assertDestinationUsable(null)).toThrow(InvalidDestination)
+    expect(() => assertDestinationUsable(undefined)).toThrow(/has no destination/)
+  })
+
+  it("FAILS CLOSED: a destination with no barangay", () => {
+    const { barangay: _b, ...half } = DEST
+    expect(validateDestination(half).missing).toEqual(["barangay"])
+    expect(() => assertDestinationUsable(half)).toThrow(InvalidDestination)
+  })
+
+  it("🔑 FAILS CLOSED: a destination with no region, which the TYPE now also forbids", () => {
+    // `Destination.region` used to be declared optional while this check
+    // required it — a caller trusting the type compiled and was refused at the
+    // booking gate. The type was corrected to match the gate; the runtime check
+    // stays, because an address arriving as JSON obeys no declaration.
+    const { region: _r, ...noRegion } = DEST
+    expect(validateDestination(noRegion).missing).toEqual(["region"])
+    expect(() => assertDestinationUsable(noRegion)).toThrow(/missing: region/)
+    expect(() => assertDestinationUsable({ ...DEST, region: "   " })).toThrow(/missing: region/)
+  })
+
+  it("names the DESTINATION, so a refusal does not send an operator to the pickup address", () => {
+    expect(() => assertDestinationUsable({ ...DEST, barangay: "" }))
+      .toThrow(/destination is not usable/)
+  })
+
+  it("applies the same postal-code and phone rules as the origin", () => {
+    expect(() => assertDestinationUsable({ ...DEST, postal_code: "600" }))
+      .toThrow(/four digits/)
+    expect(() => assertDestinationUsable({ ...DEST, contact_phone: "+1 555 0100" }))
+      .toThrow(/reachable PH number/)
+  })
+
+  it("does not require a barangay outside the Philippines", () => {
+    const { barangay: _b, ...sg } = DEST
+    expect(() => assertDestinationUsable({
+      ...sg, country_code: "sg", postal_code: "1127", contact_phone: "09181234567",
+    })).not.toThrow()
   })
 })
 

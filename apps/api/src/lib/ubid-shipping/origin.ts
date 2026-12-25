@@ -23,6 +23,25 @@ export class InvalidOrigin extends Error {
   }
 }
 
+/**
+ * A destination that cannot be routed.
+ *
+ * Distinct from `InvalidOrigin` so a refusal says which END of the route is
+ * unusable. "missing: barangay" on its own sent an operator to the seller's
+ * pickup address when the problem was the buyer's.
+ */
+export class InvalidDestination extends Error {
+  readonly missing: string[]
+  constructor(missing: string[], detail?: string) {
+    super(
+      `destination is not usable — missing: ${missing.join(", ")}` +
+      `${detail ? ` (${detail})` : ""}`
+    )
+    this.name = "InvalidDestination"
+    this.missing = missing
+  }
+}
+
 export class OriginNotServiceable extends Error {
   constructor(seller_id: string, state: Serviceability, reason?: string | null) {
     super(`seller ${seller_id} origin is ${state}${reason ? `: ${reason}` : ""}`)
@@ -85,10 +104,46 @@ export function validateOrigin(o: Partial<PickupOrigin>): {
   return { ok: true, missing: [] }
 }
 
+/**
+ * The same checks, applied to the other end of the route.
+ *
+ * 🔑 A destination needs a REGION, like an origin does. `Destination.region`
+ * used to be declared optional while this function required it, so the type
+ * promised something the gate refused; the type was corrected (see
+ * `Destination.region` in types.ts) rather than this check relaxed, because a
+ * PH courier sorts on the region and an address missing it is one a hub cannot
+ * route. The runtime check stays regardless: this takes a `Partial`, and an
+ * address arriving as JSON is not constrained by any declaration.
+ */
 export function validateDestination(d: Partial<Destination>): {
   ok: boolean; missing: string[]; reason?: string
 } {
   return validateOrigin({ ...(d as Partial<PickupOrigin>), seller_id: "n/a" })
+}
+
+/**
+ * The destination half of the fail-closed gate.
+ *
+ * `assertOriginUsable` has always guarded where a parcel is COLLECTED. This
+ * guards where it is DELIVERED, and it belongs on the same path for the same
+ * reason: a waybill names both ends, and a carrier handed a destination with no
+ * barangay prints a label a rider cannot complete — after the booking has been
+ * paid for and the box is in the network.
+ *
+ * There is no serviceability argument here, deliberately. Coverage of a route
+ * is a carrier's answer about an ORIGIN (that is what `verifyPickupAddress`
+ * records against a pickup address); this is only the question of whether the
+ * address is routable at all, which is answerable locally and must be answered
+ * before a carrier is asked anything.
+ */
+export function assertDestinationUsable(
+  destination: Partial<Destination> | null | undefined
+): asserts destination is Destination {
+  if (!destination) {
+    throw new InvalidDestination(["destination"], "the shipment has no destination")
+  }
+  const v = validateDestination(destination)
+  if (!v.ok) throw new InvalidDestination(v.missing, v.reason)
 }
 
 /**

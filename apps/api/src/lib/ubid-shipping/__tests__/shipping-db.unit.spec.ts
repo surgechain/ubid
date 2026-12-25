@@ -19,7 +19,7 @@ import {
   type BookRequest, type CarrierCapabilities, type UbidCarrier,
 } from "../carrier/base"
 import { MockPhCarrier, MOCK_STATUS_MAP } from "../carrier/mock-ph"
-import { InvalidOrigin, OriginNotServiceable } from "../origin"
+import { InvalidDestination, InvalidOrigin, OriginNotServiceable } from "../origin"
 import type { Booking, Quote } from "../types"
 
 const MIGRATIONS = path.join(__dirname, "../../../../../../ops/migrations")
@@ -416,6 +416,50 @@ describe("booking", () => {
     registerCarrier(new MockPhCarrier())
     await expect(bookShipment(knex, bookInput("order_3", "sel_a", { origin_serviceability: "UNKNOWN" })))
       .rejects.toThrow(OriginNotServiceable)
+  })
+
+  it("⛔ FAILS CLOSED on a destination with no barangay, and writes no row", async () => {
+    // The origin gate was the only one on this path. A destination missing the
+    // level a PH rider routes the last mile on is complete by Medusa's rules
+    // and undeliverable by a courier's, and the waybill is bought before anyone
+    // finds out.
+    registerCarrier(new MockPhCarrier())
+    const { barangay: _dropped, ...noBarangay } = DEST
+    await expect(bookShipment(
+      knex, bookInput("order_dest_1", "sel_dest", { destination: noBarangay })
+    )).rejects.toThrow(InvalidDestination)
+    const { rows } = await knex.raw(
+      `SELECT count(*)::int c FROM ubid_shipment WHERE seller_id = :s`, { s: "sel_dest" }
+    )
+    expect(rows[0].c).toBe(0)
+  })
+
+  it("⛔ FAILS CLOSED on a destination with no region — the level above the province", async () => {
+    registerCarrier(new MockPhCarrier())
+    const { region: _dropped, ...noRegion } = DEST
+    await expect(bookShipment(
+      knex, bookInput("order_dest_2", "sel_dest2", { destination: noRegion })
+    )).rejects.toThrow(/missing: region/)
+    const { rows } = await knex.raw(
+      `SELECT count(*)::int c FROM ubid_shipment WHERE seller_id = :s`, { s: "sel_dest2" }
+    )
+    expect(rows[0].c).toBe(0)
+  })
+
+  it("a malformed destination postal code is refused, not rounded off", async () => {
+    registerCarrier(new MockPhCarrier())
+    await expect(bookShipment(knex, bookInput("order_dest_3", "sel_dest3", {
+      destination: { ...DEST, postal_code: "600" },
+    }))).rejects.toThrow(/four digits/)
+  })
+
+  it("🔑 the ORIGIN gate still speaks first when BOTH ends are unusable", async () => {
+    // Otherwise an operator chasing an unverified seller address is sent to the
+    // buyer's address instead, and the seller stays unverified.
+    registerCarrier(new MockPhCarrier())
+    await expect(bookShipment(knex, bookInput("order_dest_4", "sel_dest4", {
+      origin: null, destination: { ...DEST, barangay: "" },
+    }))).rejects.toThrow(InvalidOrigin)
   })
 
   it("recovers an ORPHAN waybill instead of booking a second one", async () => {
