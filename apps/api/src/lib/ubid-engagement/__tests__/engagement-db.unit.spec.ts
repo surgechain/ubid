@@ -14,7 +14,7 @@ import { flagFor, configInt } from "../flags"
 import { recordEvent, countEvents } from "../events"
 import { grant, spend, balanceFor } from "../ledger"
 import { badgesFrom, scarcityBadgesFor } from "../badges"
-import { dealWindow } from "../scarcity"
+import { dealWindow, soldSince, cartsHolding, stockForOffer } from "../scarcity"
 import { RewardRejected } from "../errors"
 import type { ScarcitySignal } from "../types"
 
@@ -44,7 +44,7 @@ const knex = {
 }
 
 const SIGNAL = (over: Partial<ScarcitySignal> = {}): ScarcitySignal => ({
-  variant_id: "var_1", stock: 3, sold_24h: 10, sold_7d: 40, carts_now: 7, ...over,
+  variant_id: "var_1", stock: 3, sold_24h: 10, carts_now: 7, ...over,
 })
 
 const OPTS = {
@@ -62,10 +62,51 @@ beforeAll(async () => {
   await client.query(
     fs.readFileSync(path.join(MIGRATIONS, "2026-12-25-ubid-engagement.sql"), "utf8")
   )
-  // The real tables the scarcity reads join against. Only the columns used.
+  // The real tables the scarcity reads join against, in the shape the live
+  // database actually has.
+  //
+  // 🚨 This harness previously created ONLY price_list, so soldSince and
+  // cartsHolding were never executed against anything. soldSince joined
+  // columns that do not exist, threw on every call, and its catch returned 0 —
+  // so "N sold" was permanently zero and 20 tests passed. The column names
+  // below are taken from the live schema deliberately: order quantity and the
+  // order link live on order_item, and the link column is order_line_item_id.
   await client.query(`CREATE TABLE price_list (
     id text PRIMARY KEY, status text NOT NULL DEFAULT 'draft',
     starts_at timestamptz, ends_at timestamptz, deleted_at timestamptz
+  )`)
+  await client.query(`CREATE TABLE "order" (
+    id text PRIMARY KEY, version integer NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    canceled_at timestamptz, deleted_at timestamptz
+  )`)
+  await client.query(`CREATE TABLE order_item (
+    id text PRIMARY KEY, item_id text NOT NULL, order_id text NOT NULL,
+    version integer NOT NULL DEFAULT 1, quantity numeric NOT NULL DEFAULT 0
+  )`)
+  await client.query(`CREATE TABLE order_order_line_item_offer_offer (
+    id text PRIMARY KEY, order_line_item_id text NOT NULL, offer_id text NOT NULL,
+    deleted_at timestamptz
+  )`)
+  await client.query(`CREATE TABLE cart (
+    id text PRIMARY KEY, updated_at timestamptz NOT NULL DEFAULT now(),
+    completed_at timestamptz, deleted_at timestamptz
+  )`)
+  await client.query(`CREATE TABLE cart_line_item (
+    id text PRIMARY KEY, cart_id text NOT NULL, deleted_at timestamptz
+  )`)
+  await client.query(`CREATE TABLE cart_line_item_offer_offer (
+    id text PRIMARY KEY, line_item_id text NOT NULL, offer_id text NOT NULL,
+    deleted_at timestamptz
+  )`)
+  await client.query(`CREATE TABLE offer_inventory_item (
+    id text PRIMARY KEY, offer_id text NOT NULL, inventory_item_id text NOT NULL,
+    required_quantity integer NOT NULL DEFAULT 1, deleted_at timestamptz
+  )`)
+  await client.query(`CREATE TABLE inventory_level (
+    id text PRIMARY KEY, inventory_item_id text NOT NULL,
+    stocked_quantity numeric NOT NULL DEFAULT 0,
+    reserved_quantity numeric NOT NULL DEFAULT 0, deleted_at timestamptz
   )`)
 }, 60000)
 
@@ -78,7 +119,12 @@ afterAll(async () => {
 }, 60000)
 
 beforeEach(async () => {
-  await client.query("TRUNCATE ubid_engagement_ledger_entry, ubid_engagement_event, price_list")
+  await client.query(
+    `TRUNCATE ubid_engagement_ledger_entry, ubid_engagement_event, price_list,
+              "order", order_item, order_order_line_item_offer_offer,
+              cart, cart_line_item, cart_line_item_offer_offer,
+              offer_inventory_item, inventory_level`
+  )
   await client.query("UPDATE ubid_engagement_flag SET enabled = false")
 })
 
@@ -170,7 +216,7 @@ describe("🔒 scarcity badges cannot fabricate urgency", () => {
   })
 
   it("🔑 a product with no sales and no carts shows nothing", () => {
-    const badges = badgesFrom(SIGNAL({ stock: null, sold_24h: 0, sold_7d: 0, carts_now: 0 }), OPTS)
+    const badges = badgesFrom(SIGNAL({ stock: null, sold_24h: 0, carts_now: 0 }), OPTS)
     expect(badges).toEqual({ low_stock: null, sold_24h: null, carts_now: null })
   })
 
@@ -211,6 +257,76 @@ describe("🔒 countdowns come from the deal's real ends_at", () => {
   it("a deal with no end time has no countdown", async () => {
     await mkList("pl_open", "active", null, null)
     expect(await dealWindow(knex, "pl_open")).toBeNull()
+  })
+})
+
+describe("🚨 the scarcity reads run against the REAL schema", () => {
+  const sold = async (offer: string, qty: number, when: Date, canceled = false) => {
+    const o = `o_${offer}_${qty}_${when.getTime()}${canceled ? "_x" : ""}`
+    await knex.raw(
+      `INSERT INTO "order" (id, created_at, canceled_at) VALUES (:id, :at, :cx)`,
+      { id: o, at: when, cx: canceled ? when : null }
+    )
+    await knex.raw(
+      `INSERT INTO order_item (id, item_id, order_id, quantity) VALUES (:id, :li, :o, :q)`,
+      { id: `oi_${o}`, li: `li_${o}`, o, q: qty }
+    )
+    await knex.raw(
+      `INSERT INTO order_order_line_item_offer_offer (id, order_line_item_id, offer_id)
+       VALUES (:id, :li, :offer)`,
+      { id: `lk_${o}`, li: `li_${o}`, offer }
+    )
+  }
+
+  it("🔑 soldSince returns the REAL quantity — the query must actually execute", async () => {
+    await sold("offer_a", 3, new Date(Date.now() - 3600_000))
+    await sold("offer_a", 4, new Date(Date.now() - 7200_000))
+    // Outside the window, and a cancelled order inside it: neither counts.
+    await sold("offer_a", 99, new Date(Date.now() - 48 * 3600_000))
+    await sold("offer_a", 50, new Date(Date.now() - 3600_000), true)
+    expect(await soldSince(knex, "offer_a", new Date(Date.now() - 24 * 3600_000))).toBe(7)
+  })
+
+  it("an offer nobody ordered is 0, and that is a real answer", async () => {
+    expect(await soldSince(knex, "offer_none", new Date(Date.now() - 24 * 3600_000))).toBe(0)
+  })
+
+  it("🔑 a BROKEN read returns null, not 0 — unknown is never a number", async () => {
+    const broken = { raw: async () => { throw new Error("relation does not exist") } }
+    expect(await soldSince(broken, "offer_a", new Date())).toBeNull()
+    expect(await cartsHolding(broken, "offer_a")).toBeNull()
+    expect(await stockForOffer(broken, "offer_a")).toBeNull()
+  })
+
+  it("cartsHolding counts live carts and ignores stale ones", async () => {
+    const mk = async (id: string, updated: Date, completed = false) => {
+      await knex.raw(
+        `INSERT INTO cart (id, updated_at, completed_at) VALUES (:id, :u, :c)`,
+        { id, u: updated, c: completed ? updated : null }
+      )
+      await knex.raw(`INSERT INTO cart_line_item (id, cart_id) VALUES (:li, :id)`,
+        { li: `cli_${id}`, id })
+      await knex.raw(
+        `INSERT INTO cart_line_item_offer_offer (id, line_item_id, offer_id)
+         VALUES (:lk, :li, 'offer_c')`, { lk: `lk_${id}`, li: `cli_${id}` })
+    }
+    await mk("c_fresh", new Date())
+    await mk("c_stale", new Date(Date.now() - 40 * 24 * 3600_000))
+    await mk("c_done", new Date(), true)
+    expect(await cartsHolding(knex, "offer_c")).toBe(1)
+  })
+
+  it("stock is stocked minus reserved, and absent inventory is unknown", async () => {
+    await knex.raw(
+      `INSERT INTO offer_inventory_item (id, offer_id, inventory_item_id)
+       VALUES ('oii_1','offer_s','inv_1')`
+    )
+    await knex.raw(
+      `INSERT INTO inventory_level (id, inventory_item_id, stocked_quantity, reserved_quantity)
+       VALUES ('il_1','inv_1',10,7)`
+    )
+    expect(await stockForOffer(knex, "offer_s")).toBe(3)
+    expect(await stockForOffer(knex, "offer_absent")).toBeNull()
   })
 })
 

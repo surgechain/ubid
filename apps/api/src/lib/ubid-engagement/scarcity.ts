@@ -53,18 +53,33 @@ export const stockForOffer = async (
   }
 }
 
-/** Units of an offer actually ordered inside a window. Real orders only. */
+/**
+ * Units of an offer actually ordered inside a window. Real orders only.
+ *
+ * 🚨 The original version of this query was WRONG against the real schema and
+ * threw on every call, while its catch returned 0 — so "N sold" was silently
+ * and permanently zero. The quantity and the order link live on `order_item`,
+ * not `order_line_item`, and the link column is `order_line_item_id`. It
+ * shipped because the unit tests created only the tables they joined.
+ *
+ * 🔑 A failed read now returns null, not 0. Returning 0 made a broken query
+ * indistinguishable from a product nobody bought, which is the same "unknown
+ * became a number" fault this module refuses everywhere else.
+ */
 export const soldSince = async (
   knex: SqlRunner,
   offer_id: string,
   since: Date
-): Promise<number> => {
+): Promise<number | null> => {
   try {
     const { rows } = await knex.raw(
-      `SELECT COALESCE(sum(oli.quantity), 0)::bigint AS sold
+      `SELECT COALESCE(sum(oi.quantity), 0)::bigint AS sold
          FROM order_order_line_item_offer_offer link
-         JOIN order_line_item oli ON oli.id = link.line_item_id
-         JOIN "order" o ON o.id = oli.order_id AND o.deleted_at IS NULL
+         JOIN order_item oi ON oi.item_id = link.order_line_item_id
+         JOIN "order" o ON o.id = oi.order_id
+                       AND o.version = oi.version
+                       AND o.deleted_at IS NULL
+                       AND o.canceled_at IS NULL
         WHERE link.offer_id = :o
           AND link.deleted_at IS NULL
           AND o.created_at >= :since`,
@@ -72,27 +87,38 @@ export const soldSince = async (
     )
     return Number(rows[0]?.sold ?? 0)
   } catch {
-    return 0
+    return null
   }
 }
 
-/** How many live carts currently hold this offer. Real carts only. */
+/**
+ * How many LIVE carts currently hold this offer.
+ *
+ * 🔑 Bounded by recency. An unbounded count includes carts abandoned months
+ * ago — 154 of 158 carts in this database are over 30 days stale — so
+ * "N people have this in their cart" would be mostly dead carts, which is a
+ * true number used to tell an untrue story.
+ */
+export const CART_RECENCY_HOURS = 48
+
 export const cartsHolding = async (
   knex: SqlRunner,
-  offer_id: string
-): Promise<number> => {
+  offer_id: string,
+  now: Date = new Date()
+): Promise<number | null> => {
   try {
     const { rows } = await knex.raw(
       `SELECT count(DISTINCT cli.cart_id)::int AS carts
          FROM cart_line_item_offer_offer link
          JOIN cart_line_item cli ON cli.id = link.line_item_id AND cli.deleted_at IS NULL
          JOIN cart c ON c.id = cli.cart_id AND c.deleted_at IS NULL AND c.completed_at IS NULL
-        WHERE link.offer_id = :o AND link.deleted_at IS NULL`,
-      { o: offer_id }
+        WHERE link.offer_id = :o AND link.deleted_at IS NULL
+          AND c.updated_at >= :since`,
+      { o: offer_id, since: new Date(now.getTime() - CART_RECENCY_HOURS * 3600_000) }
     )
     return Number(rows[0]?.carts ?? 0)
   } catch {
-    return 0
+    return null
   }
 }
 
@@ -107,8 +133,7 @@ export const scarcityFor = async (
   variant_id,
   stock: await stockForOffer(knex, offer_id),
   sold_24h: await soldSince(knex, offer_id, hoursAgo(24, now)),
-  sold_7d: await soldSince(knex, offer_id, hoursAgo(24 * 7, now)),
-  carts_now: await cartsHolding(knex, offer_id),
+  carts_now: await cartsHolding(knex, offer_id, now),
 })
 
 /**

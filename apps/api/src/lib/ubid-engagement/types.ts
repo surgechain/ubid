@@ -51,9 +51,9 @@ export interface ScarcitySignal {
   variant_id: string
   /** Real inventory. `null` means unknown — show nothing, never a number. */
   stock: number | null
-  sold_24h: number
-  sold_7d: number
-  carts_now: number
+  /** `null` means the read failed. A failed read is not "nobody bought it". */
+  sold_24h: number | null
+  carts_now: number | null
 }
 
 export interface DealWindow {

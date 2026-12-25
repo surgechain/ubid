@@ -34,9 +34,19 @@ export const badgesFrom = (
 
   // A minimum, so the surface is never embarrassing — "1 sold this week" sells
   // nothing. This suppresses a true number; it never invents one.
+  //
+  // 🔑 null means the read failed and is suppressed like any unknown. The
+  // minimum is also forced to at least 1: a configured minimum of 0 would make
+  // `0 >= 0` true and publish "0 sold" for every product in the catalogue.
   if (opts.socialEnabled) {
-    if (signal.sold_24h >= opts.minSold) badges.sold_24h = signal.sold_24h
-    if (signal.carts_now >= opts.minCarts) badges.carts_now = signal.carts_now
+    const minSold = Math.max(1, opts.minSold)
+    const minCarts = Math.max(1, opts.minCarts)
+    if (signal.sold_24h !== null && signal.sold_24h >= minSold) {
+      badges.sold_24h = signal.sold_24h
+    }
+    if (signal.carts_now !== null && signal.carts_now >= minCarts) {
+      badges.carts_now = signal.carts_now
+    }
   }
 
   return badges
