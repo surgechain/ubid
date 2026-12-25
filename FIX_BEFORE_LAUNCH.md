@@ -83,3 +83,13 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 - Nothing populates booking context on the real checkout path, so `POST /vendor/orders/:id/fulfillments` currently always throws FulfillmentContextMissing — the delegation only works for hand-built data.
 - `ph-booking-via-provider.spec.ts` resolves the wrong provider ids (`fp_mock-ph_mock-ph` vs the real `fp_ubid-carrier_mock-ph`), so it cannot start.
 - Verification has a TOCTOU: a concurrent address edit can be stamped SERVICEABLE for an address the carrier never saw.
+
+## Found by review wave 3 (2026-12-25)
+- 🛑 `ops/migrations/2026-12-25-ubid-variant-shipping-seller-scope.sql` had never been applied, so `ubid_variant_shipping` had no `seller_id` column while committed code queried it — every seller-scoped shipping read would have 500'd. APPLIED to dev 2026-12-25. **There is no boot check that code and schema agree; add one.**
+- `quoteShipment` turns the measurement gate's refusal into a fallback PRICE: `UnmeasuredParcel` is not rethrown before the fallback branch, so an unmeasured box gets quoted.
+- The F-30 attestation is forgeable in-process — `attestationOf` walks the prototype chain, and `attestParcel` is exported.
+- Production parcels reach `calculatePrice` as JSON, so the attestation Symbol never survives: carrier-rated `calculatePrice` cannot price even a correctly measured variant. Needs the parcel rebuilt from the database rather than trusted from caller context.
+- `quoteForSellerShipment` and `assertOptionSellable` have zero non-test callers.
+- A parcel attested with `seller_id: null` skips the owner check in `book()` and the mix check in `combineParcels`.
+- `quote.ts` quantity handling: `NaN` silently drops a line item (under-pricing it); `Infinity` loops unbounded.
+- `ph-booking-via-provider.spec.ts` still encodes the pre-`fe522a6e` contract (seller/order on `data`) and cannot start — wrong provider ids too.
