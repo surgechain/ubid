@@ -4,6 +4,13 @@
 ("APPROVED — DOCUMENTATION ONLY. CREATE THE UBID MASTER ROADMAP"). No product code,
 schema, deployment or test was created, modified or run to produce it.
 
+**Last reconciled 2026-12-25** against the 71 commits from `4e7ba1a2` to `d0aa3077`.
+Between those two commits this board was deliberately not updated, on owner
+instruction, while the build ran — so for most of 2026-12-25 it described a system
+that had moved on. That is the F-26 defect class applied to the control document
+itself, and it is the reason this reconciliation exists. Sections 10 and 11 are new;
+F-18, F-30, F-31, F-39, C-9, C-14 and D-1 were corrected in place.
+
 **Why this exists.** Until now the roadmap existed only across conversations, agent
 memory, ADRs and freeze records. Both freeze records already defer to it —
 `PHASE-2A-SHOPIFY-FREEZE.md:165` and `DEAL-CHECK-V1-FREEZE.md` each say the next step is
@@ -357,8 +364,19 @@ It answers: *"Before I buy this somewhere else, can uBid get me a better deal?"*
 - **Rulings required** Whether per-listing overrides beat a store default, and precedence between them.
 - **Do not cross** The scope bar: **bargaining is sufficient**. This is cheap whenever wanted; it is not automatically next.
 
-### C-9 · Flash Deals
-- **Status** `DESIGNED (UNVERIFIED — design not in this repository)`; buyer page live as an honest `ComingSoon` · **Engine** Comparison
+### C-9 · Flash Deals  ✅ **BUILT 2026-12-25**
+- **Status** `BUILT` · **Engine** Comparison
+- **Reconciled 2026-12-25** design written ([`ADR-013`](./ADR-013-flash-deals.md)) and
+  built: `0042e97c` (sellers publish a time-boxed deal), `8c88724d` (effective price +
+  sweeper), `e5d1f1ee` (a strikethrough needs a real promotion; both doors gated),
+  `c739947a` (exact integer percentages, keyset pagination, one-statement sweep under
+  `FOR UPDATE`). **72 assertions** (`ubid-merchandising`). No non-author review of the
+  final state is on record, so this is `BUILT`, not `PROVEN`.
+- **🚧 Open, and it is the honesty one** `substantiateDiscount` takes the 30-day
+  *maximum* with **no dwell requirement**, so list at 2000 → raise to 9000 → drop to 2000
+  advertises "was 9000, −77%" for a month. The strikethrough is gated on
+  `source === "PROMOTION"`, which narrows it rather than closing it — and C-9 is exactly
+  the case that *may* carry a "was". Needs a dwell rule before launch.
 - **Evidence** Memory records the mechanic as `price_list` + `rules:{offer_id}`, re-proved 9/9. **No ADR in `docs/ubid/`.** Storefront `/flash-deals` is a `ComingSoon` page that already states the intended invariants; 8 `price_list` rows exist.
 - **Depends on** C-2, ~~C-12~~ ✅ **C-12 is now recording (2026-09-04)** — the strikethrough source exists
 - **Objective** Time-boxed seller-set prices that make competition visible.
@@ -370,8 +388,13 @@ It answers: *"Before I buy this somewhere else, can uBid get me a better deal?"*
 - **🔑 It is less work than the card implies** C-12 and C-14 already built the read layer;
   C-9 is mostly a vendor write path plus a buyer surface — **and the wiring C-14 never got**.
 
-### C-14 · Merchandising price resolution  ✅ **BUILT — the technical half of C-9**
-- **Status** `BUILT (credential-free, ruling-free)` · **Engine** Comparison / Merchandising
+### C-14 · Merchandising price resolution  ✅ **BUILT AND WIRED — the technical half of C-9**
+- **Status** `BUILT` · **Engine** Comparison / Merchandising
+- **Reconciled 2026-12-25** it was built and **reachable from nothing** — the fourth such
+  defect found that day. Wired at `8c88724d` (store route + sweeper), hardened at
+  `e5d1f1ee` and `c739947a`. The sweeper race is now one statement under `FOR UPDATE`;
+  reverting it to two statements kills only the *new* concurrency test, because the race
+  had **zero** prior coverage.
 - **Why it exists** C-12 records what prices *were*; this answers what a buyer
   *sees now* and what uBid may honestly *say* about it. Together they are the
   "was ₱1,999, now ₱1,499, −25%" surface without inventing a reference price.
@@ -490,9 +513,18 @@ Six buyer-facing surfaces already exist as honest `ComingSoon` pages —
 footer entries are marked `soon: true`. That is the right way to hold a promise open, and
 it also measures the gap: the storefront already names demand mechanisms uBid does not have.
 
-### D-1 · Wanted — buyer demand posts
-- **Status** `RECORDED` (buyer page is a `ComingSoon` stub, 16 lines) · **Engine** Demand
-- **Evidence** `apps/storefront/src/app/[locale]/(main)/wanted/page.tsx`; no backend, no model, no ADR.
+### D-1 · Wanted — buyer demand posts  ✅ **BUILT 2026-12-25**
+- **Status** `BUILT` · **Engine** Demand
+- **Evidence** `902191f0` (model, routes, moderation), `2f829d7d` (abuse caps + a
+  testable privacy claim). **61 assertions** (`ubid-wanted`).
+- **🔑 Abuse caps are `AFTER INSERT` triggers, not `BEFORE`** — a `BEFORE` row trigger
+  cannot see its own statement's rows, so one `INSERT … generate_series(1,500)` would pass
+  a `BEFORE` cap five hundred times.
+- **🔑 The privacy claim is falsifiable now** seller reads run through a recording SQL
+  runner that keeps the **raw** rows, so widening the query to `p.*` fails 2 tests where
+  the old suite failed 0.
+- **🚧 Open** the abuse caps are racy under READ COMMITTED; they need
+  `pg_advisory_xact_lock` in the trigger, as the rewards ledger already has.
 - **Depends on** F-18 (notifications — sellers must be told), S-13 (sellers who can answer)
 - **Objective** Invert the marketplace: the buyer posts, sellers come to them. Generates demand signal uBid does not otherwise have.
 - **Success metric** Response rate to posts, and share of posts that end in a transaction.
@@ -694,8 +726,13 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ---
 
-### F-30 · No product is shippable — zero weight, zero dimensions  🔧 **INFRASTRUCTURE BUILT · 🔒 ISOLATION FIXED · CATALOGUE DATA OWED**
-- **Status** `HARD BLOCKER · CREDENTIAL-FREE` · **Engine** Logistics
+### F-30 · No product is shippable — zero weight, zero dimensions  🔧 **CHECK BUILT · 🔒 ISOLATION FIXED · CATALOGUE DATA OWED**
+- **Status** `BUILT` (the refusal) / `NOT STARTED` (the data) · **Engine** Logistics
+- **Reconciled 2026-12-25** the *gate* is built and tested: `9c41ec65` (refuse to rate or
+  book a parcel nobody measured), `54c19eaf`, `2f2ac6d6` (the parcel is rebuilt from the
+  database, not taken from the caller). 243 assertions across `ubid-shipping`.
+  `quoteShipment` no longer converts the gate's refusal into a fallback price.
+  **No weight has been invented.** See §11.3 for the data owed.
 - **Evidence** `product_variant`: **307 total — 250 live, 57 soft-deleted.**
 - **🔑 Corrected 2026-12-25: the measurements are `NULL`, not `0`.** Not one row holds a
   literal `0`. This matters because ADR-010 §9.2 makes "zero is wrong, not missing"
@@ -734,7 +771,18 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ---
 
-### F-31 · There is no Philippine origin address anywhere  🚨 **MODEL BUILT · GATE UNWIRED · VERIFICATION PATH AND SELLER DATA OWED**
+### F-31 · There is no Philippine origin address anywhere  🔧 **BOOKING WIRED 2026-12-25 · SELLER DATA OWED**
+- **Status** `BUILT` (the path and the refusal) / `NOT STARTED` (the data) · **Engine** Logistics
+- **Reconciled 2026-12-25** the unwired booking path below is **fixed**: `aefef66d` (the
+  provider actually books, and serviceability can become true), `76ceceeb` (validate the
+  destination; stop pretending metadata is verified), `fe522a6e` (the order decides whose
+  shipment this is, not the request), `3a611c33` (cancellation reaches the row; a waybill
+  per fulfillment). Tests enter through the provider or the route, never by importing the
+  function — which was the original defect.
+- **🚧 Verification exists but verifies nothing yet**: it demands a connected carrier, so
+  no seller can be marked `SERVICEABLE` until J&T credentials arrive. That is the correct
+  answer rather than a workaround, and it means F-31 is not closed.
+  **No origin address has been invented.** See §11.3 for the data owed.
 
 > **⛔ ADR-010 §10.2 is REOPENED** (owner ruling 2026-12-25). Its text is deliberately left
 > unreworded, so the claim and its refutation sit side by side.
@@ -969,54 +1017,40 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 
 ---
 
-### 🔒 F-39 · Cross-seller writes across the vendor API  🚨 **1 FIXED · 14 OPEN (ALL UPSTREAM)**
-- **Status** `1 FIXED · 14 OPEN` · **Engine** Foundation / Security
-- **Evidence** fix at **`8fdef7c0`** (branch `fix/variant-shipping-seller-isolation`, not
-  merged, **migration not applied to any database**); audit and review recorded in this
-  directory; live-DB probe 2026-12-25 — 1,107 offers / 250 variants / **193 multi-seller**.
-- **Success metric** Zero routes in either vendor tree that write a resource the caller
-  does not own, demonstrated by a cross-seller denial test per route — not by inspection.
-  Today: **1 of 15 proven**, by 8 mutation controls.
-- **The defect class** a route resolves a *legitimate, authenticated* seller id and then
-  fails to check that **the resource it writes belongs to that seller**. Not header
-  spoofing: core's `ensureSellerMiddleware` (`packages/core/src/api/vendor/middlewares.ts`,
-  matcher `/vendor/*`) validates the `x-seller-id` header against `seller_member`, so the
-  caller's identity is sound. What was missing is resource ownership.
-- **✅ FIXED — `POST /vendor/shipping/variants`.** `ubid_variant_shipping` was keyed on
-  `variant_id` alone and the route used the seller id only to require the header and stamp
-  `source_ref`. **193 of 250 live variants are offered by 2–5 sellers**, so any seller
-  could overwrite any other seller's measurements — and the audit trail named the
-  overwriter as the author. Fixed by re-keying to `(seller_id, variant_id)`, checking
-  every variant against Mercur's own `offer` relation **in SQL** before any write, scoping
-  the summary read, and a DDL CHECK that `source_ref` cannot name a seller other than the
-  row's owner. **8/8 mutation controls killed** (6 data-layer, 2 route-level).
-- **🔑 The grain was a design question, not a concession.** Two sellers ship the same shoe
-  in different boxes; the parcel a carrier rates is the one *that* seller packs. Per-seller
-  is correct — which also settles F-30's open "250 or 1,107?" question.
-- **🔑 uBid's own 25 vendor routes audited clean.** All 18 writes enforce ownership, mostly
-  as SQL scopes in the repo layer. **The risk inverted: all 14 remaining findings are in
-  upstream `packages/core`** (171 routes, 157 writes).
-- **⛔ 14 OPEN, severity-ranked** — worst first: `POST /vendor/inventory-items/location-levels/batch`
-  (**zero checks, never references `seller_context`** — zero out a competitor's stock, or
-  inflate it to force oversells, many sellers per request); the same route's `:id` variant
-  (raw level ids bypass the parent check); `DELETE /vendor/products/:id` (**`auto_confirm`
-  on a draft hard-deletes another seller's product immediately, bypassing review**);
-  variant delete/update; `price-lists/:id/prices/batch` (**reparents** another seller's
-  prices); `shipping-options/:id/rules/batch`; product update/variants/attributes;
-  `sales-channels/:id/products` (**`add` checked, `remove` not** — delists a seller from
-  the storefront); `collections/:id/products`; `customer-groups/:id/customers` (**write
-  becomes a cross-seller PII leak via read-back**); `inventory-items/:id/location-levels`.
-  **Full table: [`F-39-VENDOR-ROUTE-AUTHORIZATION-AUDIT.md`](./F-39-VENDOR-ROUTE-AUTHORIZATION-AUDIT.md)**
-  (196 routes, 175 write handlers, 161 OK / 14 VULNERABLE / 0 unresolved) and the
-  different-family review of the fix: [`F-39-ADVERSARIAL-REVIEW.md`](./F-39-ADVERSARIAL-REVIEW.md).
-  🚨 **This card originally cited a path that existed only in an agent scratchpad** — F-26's
-  defect, authored inside the card for F-40. Both documents are now in the repository.
-- **🔑🔑 The recurring tell is ASYMMETRY** — one branch scoped and its sibling not
-  (`delete` vs `create`, `remove` vs `add`) — and **`created_by: sellerId` used purely as
-  an audit stamp**, which is precisely the role `source_ref` played in the fixed defect.
-  **The validators already exist** (`ensureSellerOwnsProduct`, `validateSellerStockLocation`)
-  and are simply not called.
-- **⚖️ Ruling owed** these are upstream Mercur routes. Patch locally, or carry a fork?
+### 🔒 F-39 · Cross-seller writes across the vendor API  ✅ **ALL 15 CLOSED**
+- **Status** `PROVEN` · **Engine** Foundation / Security
+- **Evidence** `8fdef7c0` (uBid route), `6436894d` (inventory + product writes),
+  `8f224fea` (the remaining eleven), `84b3665e` + `b64f779f` (the authorship
+  correction), `465cb54d` (the header fallback). Branch
+  `fix/variant-shipping-seller-isolation`, **not merged**. 109 vendor-route
+  assertions green on 2026-12-25; audit and adversarial review in this directory.
+- **Success metric** Zero routes in either vendor tree that write a resource the
+  caller does not own, demonstrated by a cross-seller denial test per route.
+  Today: **15 of 15**, by 8 mutation controls on the first and per-route
+  assertions on the rest.
+- **The defect class** a route resolves a *legitimate, authenticated* seller id
+  and then fails to check that **the resource it writes belongs to that seller**.
+  Not header spoofing: core's `ensureSellerMiddleware` validates `x-seller-id`
+  against `seller_member`, so the caller's identity was always sound. What was
+  missing is resource ownership.
+- **🔑 The recurring tell was asymmetry.** `add` checked and `remove` did not;
+  `create` pinned to `:id` and `delete` took a raw array. `remove` was how a
+  seller could delist a competitor from the storefront, and the customer-groups
+  pair was a cross-seller PII read-back. A pre-existing spec asserted the
+  defect — `customer-group.spec.ts` added an unlinked customer and expected
+  success — so the suite was green *because* the hole was there.
+- **🔑 Authorship is not eligibility, and getting that wrong locked every seller
+  out.** `6436894d` matched `created_by` against the seller id; `created_by`
+  records whoever authored the change, which through the vendor surface is the
+  MEMBER. All 50 seeded products carry a `mem_` author and `product_seller` is
+  empty, so every seller got 404 on POST and DELETE for **every product in the
+  catalogue**. It failed closed, not open — a lockout, not a hole. The first fix
+  widened the match to members; **review proved that wrong** (a member joining a
+  second store would carry write access across stores) and it was reverted.
+  Ownership is the STORE, never the person; the 50 seeded rows were repaired by
+  reversible migration instead.
+- **Still open, and named rather than implied** — integration specs for the
+  eleven routes are written but **unrun**; they are coverage we do not yet have.
 
 ---
 
@@ -1079,8 +1113,19 @@ it also measures the gap: the storefront already names demand mechanisms uBid do
 - **Do not cross** Every vendor route resolves authority from the record's owner, never from the request.
 - **Rulings required** None.
 
-### F-18 · Notifications  ▶ **ADR-011 WRITTEN**
-- **Design** [`ADR-011`](./ADR-011-notifications.md) (2026-12-25, DESIGN ONLY).
+### F-18 · Notifications  ✅ **BUILT 2026-12-25**
+- **Status** `BUILT` · **Engine** Foundation
+- **Design** [`ADR-011`](./ADR-011-notifications.md) (2026-12-25).
+- **Reconciled 2026-12-25** built at `bef2259a` (order confirmation on the event that
+  actually fires) and corrected at `1b0f2257`. **12 assertions**
+  (`ubid-notifications`) + 11 (`modules/ubid-notification`).
+- **🔑 Configuring a provider used to send nothing.** Core's subscriber keys
+  `order.created`; Mercur emits `order.placed`; `order.created` is emitted nowhere. The
+  subscriber is now keyed to the event that fires.
+- **🔑 I twice claimed `order.placed` carries an array. It does not.** `emitEventStep`
+  fans an array out into one bus message per element, so a two-seller cart delivers two
+  single-order messages. Verified in the installed package; both doc comments corrected.
+- **🚧 Open** no provider credentials, so nothing is delivered. Fails closed without them.
 - **🚨 Not Demand-only — it blocks two FROZEN Comparison baselines.** `ubid-bargain/dealcheck.ts:167-172`
   returns `NO_DEAL` to the buyer while leaving the proposal **OPEN** for a human seller —
   "deliberately indistinguishable from a decline, in body and in timing". There is therefore
@@ -1724,3 +1769,344 @@ residual mandates.
    the code was built and wired all along; only the design was missing.
 4. When a lane freezes, its freeze record links here and this board is updated in the same
    commit — so the two never drift apart again.
+
+---
+
+# 10. Engagement programme (gamification) — Phases 0–11, 2026-12-25
+
+**How to read these cards.** `PROVEN` appears only where a passing test *and* a
+recorded non-author review both exist. Where tests pass but no review is on
+record, the card says `BUILT` — the code runs and is tested, nobody independent
+has checked it. Phases 0–5 come from `~/UBID_GAMIFICATION_PLAN_20261225.md`;
+6–8 were set by the owner on 2026-12-25; 9–11 were proposed by this session and
+approved in the same message. Counts are from a full `test:unit` run on
+2026-12-25, not from commit messages.
+
+🔑 **The whole programme is server-authoritative and reads only real rows.**
+There is no column anywhere in the engagement schema for a viewer count, a sold
+count or a countdown target. Scarcity is read from inventory, orders and carts,
+or it is not shown. An unreadable signal returns `null` and renders nothing —
+never `0`, because "0 left" is a lie of a different shape and treating a failed
+read as plenty is worse.
+
+### G-0 · Foundations — events, rewards ledger, flags, real scarcity reads
+- **Status** `PROVEN` · **Engine** Demand
+- **Evidence** `9ce14782`; corrected by `4e1647bd` after review. 30 assertions
+  (`ubid-engagement/engagement-db`), against a real database.
+- **Success metric** No engagement surface can display a number that did not
+  come from a row. Met: proven by a SQL-statement log, not a return value.
+- **Built** `ubid_engagement_event`, an append-only rewards ledger, per-feature
+  flags (all seven default OFF, fail closed), and the real-data scarcity readers.
+- **🔑 UPDATE and DELETE on the ledger raise** — verified against the live
+  database by DDL trigger, not by application discipline. The probe row that
+  proved it is still there, corrected by a compensating entry rather than
+  deleted, because deleting it would have disproved the mechanism.
+- **Review found the one that mattered** `soldSince` joined columns that do not
+  exist and its `catch` returned `0`, so social proof was permanently zero and
+  confident about it. The harness had invented a schema the database does not
+  have. Fixed, `catch` now returns `null`, and the harness is built from the live
+  schema — restoring the broken join now fails 2 tests.
+- **Still needs** nothing to function; its value depends on G-9's event writer.
+
+### G-1 · Scarcity and urgency — badges, countdowns, cart nudges
+- **Status** `PROVEN` · **Engine** Demand
+- **Evidence** `66a594b5`, `7b641e83`. 72 assertions (scarcity route 22,
+  cart-nudges 22, deals 28). Mutations 6/6, 6/6, 10/11 — the survivor is
+  deliberate redundancy with `effectivePriceFor`'s own predicate.
+- **Success metric** Flags off ⇒ no query runs at all. Met, proven by a SQL log.
+- **🔑 A minimum suppresses a true-but-weak number, never invents one.** "1 sold
+  this week" sells nothing, so it is hidden — but the figure shown is exactly the
+  figure counted. `configInt` accepting 0 would have put "0 sold" on every
+  product; the floor is `Math.max(1, …)`.
+- **🔑 A price drop is never the cart's arithmetic.** The cart decides only
+  whether to *ask*; the claim comes from C-12's substantiated-discount guard, and
+  when that refuses, nothing is emitted rather than a softened nudge.
+- **Still needs** nothing. Renders nothing today because the catalogue has no
+  live deals and no recent orders — which is the rule working.
+
+### G-2 · Rewards — welcome wheel, check-in streak, coupon wallet
+- **Status** `PROVEN` · **Engine** Demand
+- **Evidence** `e424e2c2`, `75da957a`, `f2f22ef0`, `3954c698`. 100 assertions
+  (rewards-db 20, fraud-db 34, coupons 46).
+- **Success metric** No outcome decided by a client; no purchase can buy a spin.
+  Met structurally — there is no `order_id`, no minimum-spend and no payment
+  reference anywhere on a spin.
+- **🔑 Published odds are enforced by DDL.** A wheel whose prize weights do not
+  total 1,000,000 ppm cannot be activated; verified against the live database,
+  which refused an edit leaving 900,000. Every spin records the roll *and the
+  odds as they stood*, because without that snapshot "the odds were different
+  then" is unfalsifiable.
+- **🔑 One spin per account per period is a unique index, not a code check** —
+  the check loses a race, the index does not. The streak day is derived
+  server-side; a client-supplied day is a request to be paid day 7 forever.
+- **🔑 The overdraw guard is proven, and my first two attempts did not prove it.**
+  They were sequential tests wearing concurrent clothing. The barrier pattern
+  fixes it: five racers spend 400 against a balance funding two — **exactly 2
+  granted with the lock, 4 without**, with the naive check-then-insert run
+  through the same barrier as a control asserted to over-grant. That control is
+  the load-bearing part.
+- **Still needs** coupon issuance needs an email provider; Philippine consumer
+  and promotion law for prize wheels has **not** been researched.
+
+### G-3 · Engagement loops — missions, referral, alerts, trending
+- **Status** `PROVEN` · **Engine** Demand
+- **Evidence** `abb4ae9f`, `e05572bf`, `77e81b12`. 151 assertions (missions 38,
+  trending 45, alerts 33, referral 35).
+- **Success metric** A reward is paid only for an outcome that actually
+  occurred. Met: referral pays on **first delivered order**, not signup.
+- **🔑 Two of these shipped dead and green.** Missions bound `:cap` in SQL and
+  omitted it from the binds, so `cap_minor` was NULL and every claim violated the
+  constraint. Trending carried a *copy* of G-0's broken order join. Both were
+  caught by tests written against the live schema; the trending one by an
+  assertion that the shelf and the badge must agree.
+- **🔑 `referral`'s missing `created_at` failed OPEN** — making every order a
+  first order. Found by mutation in G-9, not by review.
+- **Still needs** nothing to function; alerts could not reach anyone until G-10.
+
+### G-4 · Growth mechanics — group buy, deal calendar, notify-me
+- **Status** `BUILT` · **Engine** Demand
+- **Evidence** `da846f51`, `3283ed5c`. 117 assertions (group buy 55, calendar 62).
+  No non-author review on record — hence `BUILT`, not `PROVEN`.
+- **Success metric** No money moves on an unproven promise. Met: nothing is
+  captured, obligations are real rows, and payable cash is **0**.
+- **🔑 `dischargeObligation` always throws `RefundNotPayable`, by design.** Group
+  buy takes payment before the outcome is known, the seller money core is frozen
+  and payments are parked — so the state machine and the refund *obligation*
+  record exist, and a faked capture is the one thing it refuses. What cannot be
+  proven without a provider is named rather than implied.
+- **Still needs** Xendit, before a single peso can change hands here.
+
+### G-5 · Measurement — funnel, reward cost, server-side A/B
+- **Status** `BUILT` · **Engine** Foundation
+- **Evidence** `28703ac5`. 51 assertions. Admin-only: funnel counts and reward
+  costs are uBid's commercial data. No non-author review on record.
+- **Success metric** `UNMEASURABLE` and `0` are never confused. Met, and tested
+  in **both** directions: never-recorded reports `UNMEASURABLE`, recorded-but-none
+  reports a real `MEASURED 0`.
+- **🔑 Its most valuable output was a finding, not a feature.** Building it
+  proved `ubid_engagement_event` had **no writer at all** — the sixth
+  "built and reachable from nothing" defect of the day, and mine. Missions and
+  trending had been reported as working all afternoon; their tests pass because
+  they seed events directly. Fixed in G-9.
+- **Still needs** sessions are marked unmeasurable *with the reason*: no column
+  joins `session_ref` to a customer, cart or order.
+
+### G-6 · Buyers can see it — storefront surfaces
+- **Status** `BUILT` · **Engine** Demand
+- **Evidence** `1fd38504`, `18ea314b`, `368f63db`. Verified over HTTP, not by
+  unit test: `/ph/rewards/spin` serves published odds 50/30/15/5 summing to 100.
+- **Success metric** A buyer can reach the wheel, check-in, missions and wallet.
+  Met.
+- **🔑 The build that makes this visible is the one that broke the storefront.**
+  `next build` regenerates `.next/standalone` and discards `static/` and
+  `public/`; the live process survived only on a **deleted** directory. The
+  deploy is now `ops/storefront-deploy.sh` and `ops/storefront-verify.sh` is a
+  systemd `ExecStartPre` that **refuses to start a storefront that would render
+  unstyled** — proven by mutation: remove `static/`, systemd refuses the unit.
+- **Still needs** scarcity labels, countdowns and the ending-soon shelf are wired
+  but display nothing, because there is no qualifying data.
+
+### G-7 · Launch blockers — tax, FX, authorization, shipping
+- **Status** `BUILT` · **Engine** Foundation
+- **Evidence** `846dabf4`, `8a9072bd`, `cd0217ea`, `1cabcc9e`, `8f224fea`,
+  `465cb54d`, `aefef66d`, `76ceceeb`, `2f2ac6d6`. 575 assertions (tax 198,
+  shipping 243, vendor 109, FX 25).
+- **Success metric** Each blocker either closed or reduced to a named owner
+  decision. Met for authorization (F-39, closed); the rest are owner decisions.
+- **🔑 Turning on any VAT rate today would break the ledger.** Upstream never
+  rounds `subtotal`/`tax_total` to the centavo, so `toMinor` raises
+  `MoneyPrecisionError` on most orders — ₱99.99 at 12% gives 11.9988. Proven in
+  test against the real frozen `money.ts`. The mechanism is built and the
+  migration written, and **deliberately applied nowhere**.
+- **🔑 The FX gate exists and currently cannot pass.** See F-38.
+- **Still needs** owner rulings; see §13.
+
+### G-8 · End-to-end buyer journey
+- **Status** `BUILT` · **Engine** Foundation
+- **Evidence** `1b0f2257`. Journey spec green **4/4** after the corroboration
+  defect was fixed; harness built from the live schema and asserts the invented
+  columns do **not** exist, so drift fails loudly.
+- **🔑 It cost me a correction.** I had claimed twice that `order.placed`
+  carries an array. `emitEventStep` fans an array out into one message per
+  element — verified in the installed package. Both doc comments were wrong and
+  are corrected.
+- **Still needs** it exercises the journey, not payment, which is parked.
+
+### G-9 · Finish Phase 8 honestly — event writer, QC mutation sweep
+- **Status** `PROVEN` · **Engine** Foundation
+- **Evidence** `6c4ef5f9` (writer), `d0aa3077` (sweep). 51 assertions on the
+  events route. **59 mutations: 41 killed, 18 survivors, 8 equivalent**, every
+  one confirmed landed by diff *and* in-file grep printed before reading the
+  result, aborting on an empty diff. All reverted. The 18 survivors produced 17
+  new tests and 2 strengthened.
+- **Success metric** Every engagement reader has a test that fails when its
+  guard is removed. Met for 18 that did not.
+- **🔑 The sweep is why several numbers in this document can be trusted.**
+  `displayPriceFor`'s percentage could be re-derived by plain arithmetic and
+  every existing case still passed, because every one lands on a whole percent
+  (new case 3000→1900 = 36.66%, floor 36 vs round 37). `toMinor` returned 0 for
+  null, so a withdrawn price read "₱0". `salesSince` is now asserted against
+  `soldSince` so the two readers cannot drift again.
+- **🔑 `ADD_TO_CART` is recorded server-side via a workflow hook**, so every path
+  is covered rather than one route. `PRODUCT_VIEW` is client-reported and
+  rate-limited — **it can be farmed**, and that is stated rather than hidden.
+
+### G-10 · Retention loops that reach someone — alert dispatch
+- **Status** `BUILT` · **Engine** Demand
+- **Evidence** `3b0fddd6`. 37 assertions (`ubid-alerts/dispatch-db`).
+- **Success metric** A built alert actually leaves the building. Mechanism met;
+  delivery needs a provider.
+- **🔑 It confirmed the sixth unreachable shape**: price-drop, back-in-stock and
+  deal-start alerts deduped correctly and **nothing dispatched them**.
+- **🔑 Only a known customer is reminded.** `customer_id` is NOT NULL in DDL,
+  because this build has no consent artefact of any kind, and a guest address
+  given to complete a checkout is not an address uBid may market to. The NOT NULL
+  is that refusal expressed in schema.
+- **Still needs** an email/SMS provider; nothing is delivered today.
+
+### G-11 · A standing honesty audit
+- **Status** `PROVEN` · **Engine** Foundation
+- **Evidence** `16c32b97`. 52 assertions. Reviewed. `ops/honesty/check.ts`:
+  6 static shapes over 106 files / 8,918 lines, plus a live pass.
+- **Success metric** Every buyer-visible number traces to a real row, or the run
+  says it could not check. Met — **0 violations, 58 acknowledged, 1
+  could-not-check → exit 3.**
+- **🔑 Exit 3 outranks exit 1 by design**: a run that did not look cannot report
+  a pass *or* a failure. The one unchecked item is real — F-38.
+- **🔑 It refuses to lexicon-filter `?? 0`.** A word list decides what a gate
+  fails to see, and a narrow one would have missed `Number(rows[0]?.c ?? 0)`. So
+  every occurrence fires and a human rules on it; 58 are acknowledged by digest,
+  where moving a line keeps the waiver but *editing* it kills it.
+- **🔑 It prints its own blind spots on every run**, including the day's lesson
+  in its own words: it cannot tell whether a number read honestly is the *right*
+  number — `soldSince` read the wrong table and returned a true count of nothing
+  while every shape was clean.
+- **It caught an in-flight mutation in real time** — a VIOLATION on one run that
+  had vanished on the next, with nothing of mine changed between them: the QC
+  agent had a mutation applied at that instant. A better demonstration than its
+  52 tests.
+
+---
+
+# 11. Owner decisions outstanding — the numbers, nothing else
+
+Two items are **not** engineering problems and are recorded here as owner
+decisions with the figures needed to make them. All counts are from the
+development database on 2026-12-25. Nothing below has been acted on.
+
+## 11.1 F-38 · PHP prices
+
+| What | Count |
+|---|---|
+| Live PHP price rows | **1,214** |
+| …exactly **56.0000×** their USD twin, zero variance | **1,112** |
+| …genuinely seller-set, no USD twin (PH supply, 2026-12-25) | **71** |
+| …at some other ratio | 31 |
+| Orders denominated in PHP | **27** |
+| Carts denominated in PHP | **169** |
+| `ubid_price_history` rows, **all** `BASELINE` | **3,454** |
+
+- **The containment that exists today.** C-12's `substantiateDiscount` refuses a
+  `BASELINE` row as a "was". Every one of the 3,454 is `BASELINE`, so no
+  fabricated price can currently become a discount claim. That guard was written
+  for a different case and happens to cover this one.
+- **Where that containment ends.** A seller who *edits* a cloned 56× price and
+  then runs a deal produces a **substantiated** discount off an invented
+  reference. The protection holds only while nobody edits those rows.
+- **Why no bulk re-pricing.** The history trigger is append-only, so correcting
+  1,112 prices in bulk would permanently write 3,454 fabricated `UPDATED` rows —
+  manufacturing exactly the fake "was" that C-12 exists to prevent.
+- **The decision** where does a peso price come from: a recorded FX source with
+  a rate and an observed date, or seller re-entry? The gate
+  (`ops/fx/check.ts`, 25 assertions) accepts either and accepts no third answer.
+  **A hardcoded multiplier is refused by construction.**
+
+## 11.2 PH VAT
+
+| What | Count |
+|---|---|
+| Tax regions configured | **7** |
+| Tax **rates** configured | **0** |
+| Tax region for country `ph` | **0 — none exists** |
+| Live orders | **62** |
+| Live orders with `tax_total > 0` | **0** |
+
+- **A Philippine marketplace has charged zero VAT on every order it has taken,
+  and has no PH tax region at all.** That is a compliance question, not a
+  backlog item, and it appeared nowhere on this board before 2026-12-25.
+- **Turning on a rate today breaks the ledger.** Upstream never rounds
+  `subtotal`/`tax_total` to the centavo, so `toMinor` raises
+  `MoneyPrecisionError` on most orders — ₱99.99 at 12% is 11.9988. Proven in
+  test against the frozen `money.ts`. `ubid-ph-vat.sql` and
+  `ubid-tax-governance.sql` are therefore **deliberately not applied**, recorded
+  as a decision rather than inferred from absence.
+- **Tax-inclusive pricing silently shrinks the commission base** by 1/(1+rate).
+- **The decisions, in the order the code needs them:** the rate · inclusive or
+  exclusive · the TIN · registration status (`VAT_REGISTERED`,
+  `NON_VAT`, `NOT_REGISTERED`) · treatment of exempt categories. `assertRuled`
+  refuses to charge until a policy row is `ACTIVE`, so none of this is
+  guessable by the code and none of it has been guessed.
+
+## 11.3 F-30 and F-31 · the data only the owner can supply
+
+**Nothing here has been invented, and nothing here can be.** The gates refuse
+rather than guess, so uBid cannot ship a parcel until these arrive. Both import
+paths validate every row and write **all or nothing** — a partial import is the
+one outcome that would be unrecoverable, because a half-measured catalogue looks
+measured.
+
+### F-30 · variant measurements → `ubid_variant_shipping`
+
+One CSV row per **(seller, variant)** pair, because the measurement belongs to
+the seller: two sellers ship the same shoe in different boxes, and the parcel a
+carrier rates is the one *that* seller packs. **193 of 250 live variants are
+offered by 2–5 sellers.**
+
+| Column | Type | Required | Rule enforced by DDL |
+|---|---|---|---|
+| `seller_id` | text | **yes** | must exist; must actually offer the variant |
+| `variant_id` | text | **yes** | must exist and be live |
+| `weight_grams` | integer | **yes** | **> 0** — `0` is refused, not accepted as "light" |
+| `length_mm` | integer | **yes** | **> 0** |
+| `width_mm` | integer | **yes** | **> 0** |
+| `height_mm` | integer | **yes** | **> 0** |
+| `package_type` | enum | no (default `BOX`) | one of `BOX` `POLYBAG` `ENVELOPE` `TUBE` `PALLET` |
+
+- **🔑 The measurements are `NULL` today, not `0`.** Any backfill written against
+  `weight = 0` matches **nothing**. This has already been the source of one wrong
+  plan.
+- **🔑 The 50 seeded products already carry a weight** (1200 g × 40, 400 g × 10)
+  that no source stands behind. An import **must not** treat those as measured
+  and must not silently overwrite them without saying so.
+- `source` is set by the importer to `IMPORT_CSV`, never by the file. `source`
+  may not be `SELLER` unless `source_ref` equals the row's own `seller_id` —
+  a DDL CHECK, so a file cannot claim another seller authored a measurement.
+- A row reaches `shippable_state = 'SHIPPABLE'` only when all four measurements
+  are present **and** `source <> 'UNSET'`. That is a CHECK, not a code path.
+
+### F-31 · seller origin addresses → `seller_address`
+
+One row per seller who ships. **There is no Philippine origin address anywhere
+in this build, and the 40 Berlin rows are test data** (40 rows, 2 distinct
+streets — `1 St` ×38, `1 Test St` ×2 — all inside the 2026-09-02→04 probe
+window). They have not been deleted or edited.
+
+| Column | Required | Format |
+|---|---|---|
+| `seller_id` | **yes** | must exist |
+| `address_1` | **yes** | street and number |
+| `address_2` | no | barangay / unit |
+| `city` | **yes** | |
+| `province` | **yes** | ISO 3166-2:PH **code**, e.g. `PH-CAV`; NCR is `PH-00` |
+| `postal_code` | **yes** | 4 digits |
+| `country_code` | **yes** | `ph` (lower case, as Medusa stores it) |
+| `phone` | **yes** | E.164, `+63…` — carriers reject anything else |
+| `company` / `first_name` / `last_name` | **yes, one of** | the pickup contact |
+
+- **🔑 Province is an ISO code, not a name.** The 77 entries are read from the
+  single copy the repository already keeps (`country-states.ts`) rather than
+  restated, so a mistyped province becomes an unresolvable code rather than a
+  plausible-looking address that a carrier silently fails to collect from.
+- **A seller still will not become `SERVICEABLE` on this data alone.**
+  Verification demands a connected carrier, so J&T credentials remain a separate
+  blocker. Supplying addresses makes the gate *passable*; it does not pass it.
