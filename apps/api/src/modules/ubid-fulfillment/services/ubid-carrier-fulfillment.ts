@@ -17,26 +17,141 @@
  * will ever collect.
  */
 
-import { AbstractFulfillmentProviderService } from "@medusajs/framework/utils"
+import {
+  AbstractFulfillmentProviderService, ContainerRegistrationKeys,
+} from "@medusajs/framework/utils"
 
+import { bookShipment } from "../../../lib/ubid-shipping/booking"
 import {
   CarrierNotConnected, getCarrier, listCarriers, NotServiceable,
 } from "../../../lib/ubid-shipping/carrier/base"
-import type { Destination, PickupOrigin } from "../../../lib/ubid-shipping/types"
+import { validateDestination } from "../../../lib/ubid-shipping/origin"
+import { originForBooking } from "../../../lib/ubid-shipping/repo"
+import type {
+  Destination, Parcel, PickupOrigin, SqlRunner,
+} from "../../../lib/ubid-shipping/types"
 
 type ProviderOptions = {
-  /** The uBid carrier id this provider instance fronts, e.g. "jt_ph". */
+  /** The uBid carrier id this provider instance fronts. */
   carrier?: string
+}
+
+type ResolvableContainer = { resolve: (key: string) => unknown }
+
+/**
+ * What a booking needs that Medusa does not already hold in its own shape.
+ *
+ * Carried on the fulfillment's `data`, the same convention `calculatePrice`
+ * already uses for rating context. Note what is NOT here: the origin and its
+ * serviceability. Those are read from the database, because a caller able to
+ * supply `SERVICEABLE` would walk straight past the F-31 gate.
+ */
+type BookingData = {
+  ubid_seller_id?: string
+  ubid_order_id?: string
+  ubid_pickup_address_id?: string | null
+  ubid_destination?: Destination
+  ubid_parcel?: Parcel
+  ubid_quoted_amount_minor?: number | null
+  ubid_quote_is_fallback?: boolean
+  service_code?: string
+  currency_code?: string
+}
+
+/**
+ * Medusa's address shape, as an order carries it.
+ *
+ * ⚠️ It has no barangay. The PH hierarchy is four levels and Medusa's address
+ * is three, so an order address can be complete by Medusa's rules and still not
+ * be routable by a PH courier. `address_2` is NOT silently treated as the
+ * barangay — a guess there is a parcel delivered to the wrong street.
+ */
+type OrderAddress = {
+  first_name?: string | null
+  last_name?: string | null
+  phone?: string | null
+  address_1?: string | null
+  city?: string | null
+  province?: string | null
+  postal_code?: string | null
+  country_code?: string | null
+  metadata?: Record<string, unknown> | null
+}
+
+/**
+ * Derive a destination from the order's own shipping address.
+ *
+ * The barangay is read from address metadata, where the checkout that captured
+ * it puts it, and from nowhere else. A derived destination that fails
+ * `validateDestination` is returned as `null` so the caller refuses and names
+ * what is missing, rather than booking against a half-address.
+ */
+export const destinationFromOrderAddress = (
+  address: OrderAddress | null | undefined
+): { destination: Destination | null; missing: string[] } => {
+  if (!address) return { destination: null, missing: ["destination"] }
+  // ⚠️ Medusa's address has neither a barangay nor a PH region, and
+  // `validateDestination` requires both. They are read from the metadata the
+  // checkout captured them into — the only place they can honestly come from.
+  const str = (v: unknown) => (typeof v === "string" ? v : "")
+  const barangay = address.metadata?.barangay
+  const candidate: Destination = {
+    country_code: (address.country_code ?? "ph").toLowerCase(),
+    region: str(address.metadata?.region),
+    province: address.province ?? "",
+    city_municipality: address.city ?? "",
+    barangay: str(barangay),
+    street_address: address.address_1 ?? "",
+    postal_code: address.postal_code ?? "",
+    contact_name: [address.first_name, address.last_name].filter(Boolean).join(" "),
+    contact_phone: address.phone ?? "",
+  }
+  const v = validateDestination(candidate)
+  if (!v.ok) {
+    return {
+      destination: null,
+      missing: v.missing.map((f) => `destination.${f}`),
+    }
+  }
+  return { destination: candidate, missing: [] }
+}
+
+export class FulfillmentContextMissing extends Error {
+  readonly missing: string[]
+  constructor(missing: string[]) {
+    super(`ubid-carrier: cannot book a shipment without ${missing.join(", ")}`)
+    this.name = "FulfillmentContextMissing"
+    this.missing = missing
+  }
 }
 
 export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderService {
   static identifier = "ubid-carrier"
 
   protected readonly carrierId: string
+  protected readonly container: ResolvableContainer | null
 
-  constructor(_container: unknown, options: ProviderOptions = {}) {
+  constructor(container: unknown, options: ProviderOptions = {}) {
     super()
+    const c = container as Partial<ResolvableContainer> | null | undefined
+    this.container = typeof c?.resolve === "function" ? (c as ResolvableContainer) : null
     this.carrierId = options.carrier ?? "unconfigured"
+  }
+
+  /**
+   * The database connection a booking writes through.
+   *
+   * Refused rather than defaulted: without it `bookShipment` cannot hold the
+   * idempotency key, and a booking with no durable row is the orphan-waybill
+   * case this lane exists to prevent.
+   */
+  private connection(): SqlRunner {
+    if (!this.container) {
+      throw new FulfillmentContextMissing(["a resolvable container"])
+    }
+    const knex = this.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+    if (!knex) throw new FulfillmentContextMissing(["a database connection"])
+    return knex as SqlRunner
   }
 
   /**
@@ -140,17 +255,96 @@ export class UbidCarrierFulfillmentService extends AbstractFulfillmentProviderSe
     }
   }
 
+  /**
+   * Book the parcel.
+   *
+   * Everything load-bearing lives in lib/ubid-shipping/booking.ts — the
+   * idempotency key derived from (order, seller), the F-31 origin gate ahead of
+   * any write, and orphan-waybill recovery on a timed-out booking. This method
+   * does not re-implement any of it; it resolves the context and delegates, so
+   * a retry through Medusa collides on the same key instead of buying a second
+   * waybill.
+   */
   async createFulfillment(
     data: Record<string, unknown>,
     _items: unknown[],
-    _order: unknown,
+    order: unknown,
     _fulfillment: Record<string, unknown>
   ) {
-    // Booking runs through lib/ubid-shipping/booking.ts, which owns the
-    // idempotency key, the origin gate and orphan-waybill recovery. This
-    // method deliberately does not re-implement any of that.
-    this.carrier()
-    return { data, labels: [] }
+    // Fail closed first: an unconnected carrier refuses before a connection is
+    // resolved, a row is read, or an origin is looked at.
+    const carrier = this.carrier()
+
+    const ctx = data as BookingData
+    const ord = (order ?? {}) as {
+      id?: string
+      currency_code?: string
+      seller_id?: string
+      shipping_address?: OrderAddress | null
+    }
+    const seller_id = ctx.ubid_seller_id ?? ord.seller_id
+    const order_id = ctx.ubid_order_id ?? ord.id
+    const service_code = ctx.service_code
+    const currency_code = ctx.currency_code ?? ord.currency_code
+
+    // The order's own address is the destination unless one was supplied
+    // explicitly; a parcel has no equivalent fallback, because an invented
+    // weight produces a quote the carrier will not honour.
+    const derived = ctx.ubid_destination
+      ? { destination: ctx.ubid_destination, missing: [] as string[] }
+      : destinationFromOrderAddress(ord.shipping_address)
+
+    const missing: string[] = []
+    if (!seller_id) missing.push("a seller")
+    if (!order_id) missing.push("an order")
+    if (!service_code) missing.push("a service code")
+    if (!derived.destination) {
+      missing.push(derived.missing.length > 0 ? derived.missing.join(", ") : "a destination")
+    }
+    if (!ctx.ubid_parcel) missing.push("a measured parcel")
+    if (!currency_code) missing.push("a currency")
+    if (missing.length > 0) throw new FulfillmentContextMissing(missing)
+
+    const knex = this.connection()
+
+    // 🔑 The origin and its serviceability come from the seller's own stored
+    // address, never from the request. This is what makes assertOriginUsable a
+    // gate rather than a formality.
+    const origin = await originForBooking(knex, seller_id!, ctx.ubid_pickup_address_id)
+
+    const { shipment_id, booking, recovered } = await bookShipment(knex, {
+      order_id: order_id!,
+      seller_id: seller_id!,
+      carrier_id: carrier.id,
+      service_code: service_code!,
+      origin: origin.origin,
+      origin_serviceability: origin.serviceability,
+      origin_reason: origin.reason,
+      destination: derived.destination!,
+      parcel: ctx.ubid_parcel!,
+      currency_code: currency_code!,
+      quoted_amount_minor: ctx.ubid_quoted_amount_minor ?? null,
+      quote_is_fallback: ctx.ubid_quote_is_fallback ?? false,
+      pickup_address_id: origin.pickup_address_id,
+    })
+
+    return {
+      data: {
+        ...data,
+        ubid_shipment_id: shipment_id,
+        carrier: booking.carrier,
+        awb: booking.awb,
+        label_ref: booking.label_ref ?? null,
+        // True when the waybill was recovered from a timed-out attempt rather
+        // than created now. Surfaced because it changes what support sees.
+        recovered_orphan_waybill: recovered,
+      },
+      labels: [{
+        tracking_number: booking.awb,
+        tracking_url: "",
+        label_url: booking.label_ref ?? "",
+      }],
+    }
   }
 
   async cancelFulfillment(data: Record<string, unknown>) {

@@ -12,7 +12,10 @@ import crypto from "crypto"
 
 import { validateOrigin, normalizeOrigin } from "./origin"
 import { deriveShippableState, missingMeasurements } from "./shippability"
-import type { DimensionSource, PackageType, PickupOrigin, VariantShipping } from "./types"
+import type {
+  DimensionSource, PackageType, PickupAddressRow, PickupOrigin, Serviceability,
+  SqlRunner, VariantShipping,
+} from "./types"
 
 export const newAddressId = () => `ubspa_${crypto.randomBytes(12).toString("hex")}`
 
@@ -143,6 +146,64 @@ export const defaultPickupAddress = async (knex: any, seller_id: string) => {
     { s: seller_id }
   )
   return rows[0] ?? null
+}
+
+/** Scoped read. Another seller's address is not found, not forbidden. */
+export const pickupAddressById = async (
+  knex: SqlRunner, seller_id: string, id: string
+): Promise<PickupAddressRow | null> => {
+  const { rows } = await knex.raw<PickupAddressRow>(
+    `SELECT * FROM ubid_seller_pickup_address
+      WHERE id = :id AND seller_id = :s AND deleted_at IS NULL`,
+    { id, s: seller_id }
+  )
+  return rows[0] ?? null
+}
+
+/**
+ * The origin a booking will actually use, read from the database.
+ *
+ * 🔑 The serviceability it returns comes from the stored row and from nowhere
+ * else. A caller that could supply its own `SERVICEABLE` would walk straight
+ * past `assertOriginUsable`, so the gate's input is sourced here rather than
+ * accepted as a parameter.
+ */
+export const originForBooking = async (
+  knex: SqlRunner, seller_id: string, address_id?: string | null
+): Promise<{
+  pickup_address_id: string | null
+  origin: PickupOrigin | null
+  serviceability: Serviceability | null
+  reason: string | null
+}> => {
+  const row = address_id
+    ? await pickupAddressById(knex, seller_id, address_id)
+    : ((await knex.raw<PickupAddressRow>(
+        `SELECT * FROM ubid_seller_pickup_address
+          WHERE seller_id = :s AND is_default AND deleted_at IS NULL LIMIT 1`,
+        { s: seller_id }
+      )).rows[0] ?? null)
+
+  if (!row) return { pickup_address_id: null, origin: null, serviceability: null, reason: null }
+  return {
+    pickup_address_id: row.id,
+    origin: {
+      id: row.id,
+      seller_id: row.seller_id,
+      contact_name: row.contact_name,
+      contact_phone: row.contact_phone,
+      country_code: row.country_code,
+      region: row.region,
+      province: row.province,
+      city_municipality: row.city_municipality,
+      barangay: row.barangay,
+      street_address: row.street_address,
+      postal_code: row.postal_code,
+      landmark: row.landmark ?? null,
+    },
+    serviceability: row.serviceability,
+    reason: row.serviceability_reason,
+  }
 }
 
 /* ── variant measurements (F-30) ────────────────────────────────────────── */

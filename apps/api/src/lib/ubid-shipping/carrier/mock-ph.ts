@@ -58,7 +58,7 @@ export class MockPhCarrier implements UbidCarrier {
     this.capabilities = {
       rating: true, booking: true, label: true, pickup_scheduling: true,
       tracking_webhook: true, tracking_polling: true, cancellation: true,
-      returns: true, cod: cfg.cod ?? true,
+      returns: true, cod: cfg.cod ?? true, simulated: true,
     }
   }
 

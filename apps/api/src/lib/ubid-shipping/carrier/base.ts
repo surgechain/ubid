@@ -68,6 +68,14 @@ export interface CarrierCapabilities {
    * money-authority ruling and is deliberately not modelled here (ADR-010 §6.1).
    */
   cod: boolean
+  /**
+   * True when this adapter answers from a simulation rather than a carrier.
+   *
+   * Declared on the capability surface, not inferred from an id, so shared code
+   * can refuse to treat a simulated answer as a carrier's confirmation without
+   * knowing which carrier it is holding.
+   */
+  simulated: boolean
 }
 
 export interface RateRequest {

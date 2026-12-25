@@ -87,6 +87,30 @@ export interface Booking {
   charged_weight_grams?: number | null
 }
 
+/**
+ * The narrow slice of a Knex connection this lane uses.
+ *
+ * Declared so new code can take a connection without widening to `any`, while
+ * staying structurally satisfied by both Medusa's pg connection and the plain
+ * `pg` client wrapper the database-backed suites pass in.
+ */
+export interface SqlRunner {
+  raw<R = Record<string, unknown>>(
+    sql: string,
+    bindings?: Record<string, unknown>
+  ): Promise<{ rows: R[] }>
+}
+
+/** A stored pickup address, as the table holds it. */
+export interface PickupAddressRow extends PickupOrigin {
+  id: string
+  label: string | null
+  serviceability: Serviceability
+  serviceability_reason: string | null
+  is_default: boolean
+  verified_at: string | null
+}
+
 export interface TrackingEvent {
   carrier: string
   carrier_event_id: string
