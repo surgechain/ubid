@@ -213,6 +213,11 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
   it("a seller with NO pickup address cannot book, and no shipment row is written", async () => {
     bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
+    // 🔑 Measured, so the ONLY thing wrong with this seller is the origin.
+    // The parcel is rebuilt from these rows on the way to the gate, so a seller
+    // with no measurements is refused for being unmeasured and this test would
+    // pass on the wrong refusal — green even if the origin gate were deleted.
+    await measure("sel_none")
 
     await expect(
       svc.createFulfillment(
@@ -228,6 +233,7 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
   it("an UNVERIFIED origin refuses too — 'not checked' is not 'it is fine'", async () => {
     bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
+    await measure("sel_unverified") // measured; only the origin is in question
     const addr = await createPickupAddress(knex, "sel_unverified", ADDRESS)
     expect(addr.serviceability).toBe("UNKNOWN")
 
@@ -244,6 +250,9 @@ describe("🔑 the provider is the caller — createFulfillment reaches the orig
     // accepted it from `data`, this would book.
     bootstrapCarriers({ NODE_ENV: "test", UBID_ENABLE_MOCK_CARRIER: "true" })
     const svc = new UbidCarrierFulfillmentService(container, { carrier: "mock_ph" })
+    // Measured, so the refusal below can only be the stored UNKNOWN winning
+    // over the SERVICEABLE the caller put on `data`.
+    await measure("sel_liar")
     await createPickupAddress(knex, "sel_liar", ADDRESS)
 
     await expect(svc.createFulfillment(
