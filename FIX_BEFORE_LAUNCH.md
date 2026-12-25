@@ -116,3 +116,11 @@ Blocks nothing. One line each. Add as found; delete when fixed.
 ## Engagement / gamification (2026-12-25)
 - Philippine consumer and promotion rules for prize wheels and contest-style rewards have NOT been researched. Required before any wheel is shown to a real buyer.
 - Owner decisions still open, not blocking the build: coupon budget per month, reward sizes, and whether referral pays store credit or coupons.
+
+## Engagement Phase 1 (2026-12-25) — open items
+- The scarcity route, deals routes and cart nudges are type-checked by swc's transform only; no `tsc` project check and no HTTP integration spec has been run against any of them.
+- No storefront UI exists for any Phase 1 surface. Every badge, countdown and nudge is server-side only — nothing is visible to a buyer yet, and a storefront build is required to change that (and a build wipes the standalone bundle, so `ops/storefront-deploy.sh` must run after it).
+- `GET /store/ubid/deals/ending-soon` requires `currency_code` and 400s without it: a shelf that quotes a price may not guess the currency. Confirm that is what the storefront will send.
+- The deals shelf puts every candidate to `effectivePriceFor` and keeps only those it calls PROMOTION for that same price list — so a shelf entry costs one price resolution per candidate. Watch this if the window ever widens.
+- Phase 2 is foundation only: the wheel and streak exist, but coupon issuance through Medusa promotions, the wallet, and the device/IP fraud caps are still being built.
+- Phase 3 (missions, referral, alerts, trending) is in flight and unverified.
