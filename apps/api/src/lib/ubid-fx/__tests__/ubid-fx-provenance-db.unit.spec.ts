@@ -72,11 +72,17 @@ const conn = (database: string): Client => {
   const url = envUrl()
   if (url) {
     const parsed = new URL(url)
+    // `integration-tests/.env.test` deliberately ships a DATABASE_URL with NO
+    // password, because that file is tracked in git and the role is real (F-36).
+    // Preferring the URL blindly therefore hands `pg` an empty password and the
+    // suite dies in SASL before a single assertion runs. The password still has
+    // to come from the environment, so fall back to it when the URL omits one.
+    const fromUrl = decodeURIComponent(parsed.password || "")
     return new Client({
       host: parsed.hostname,
       port: Number(parsed.port || 5432),
       user: decodeURIComponent(parsed.username),
-      password: decodeURIComponent(parsed.password),
+      password: fromUrl || process.env.DB_PASSWORD,
       database,
     })
   }

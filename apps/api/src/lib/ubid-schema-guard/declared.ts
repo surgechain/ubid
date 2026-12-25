@@ -60,6 +60,15 @@ export const ACKNOWLEDGED_STATEMENTS: readonly Acknowledgement[] = [
   // nothing for the guard to check — but they are acknowledged by digest so
   // that EDITING one is noticed rather than silently losing coverage.
   {
+    migration: "2026-12-25-ubid-alert-dispatch.sql",
+    digest: "1c1196217dad25c8",
+    why:
+      "Dependency assertion: refuses unless BOTH ubid_engagement_flag and " +
+      "ubid_alert_preference exist. Creates nothing. The second check is the " +
+      "load-bearing one — a dispatcher that cannot read an opt-out must not be " +
+      "installed at all.",
+  },
+  {
     migration: "2026-12-25-ubid-alerts.sql",
     digest: "d37bdd73294ed716",
     why: "Dependency assertion: refuses unless ubid_engagement_flag exists. Creates nothing.",
