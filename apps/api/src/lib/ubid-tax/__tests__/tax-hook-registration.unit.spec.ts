@@ -79,13 +79,27 @@ const UNRULED_PH_POLICY = {
   ruled_at: null,
 }
 
+/**
+ * A ruling record holding exactly one row: PH/STANDARD, UNRULED.
+ *
+ * The bind is honoured rather than ignored. `listPolicies` filters by
+ * `WHERE jurisdiction = :j` and governance is opt-in per jurisdiction — the
+ * opt-in being the row itself — so a stub that answers every jurisdiction with
+ * the PH row is not a database with one policy, it is a database where every
+ * country on earth is governed. That makes "leaves an ungoverned jurisdiction
+ * alone" unprovable and, worse, it would let a reader that resolved the
+ * jurisdiction from the wrong field still refuse a PH order and pass the
+ * refusal assertions above. Selecting on `:j` is what keeps those assertions
+ * about the jurisdiction the reader actually resolved.
+ */
 const stubKnex: SqlRunner = {
-  raw: async (sql: string) => {
+  raw: async (sql: string, binds?: Record<string, unknown>) => {
     if (/to_regclass/.test(sql)) {
       return { rows: [{ present: true }] }
     }
     if (/FROM ubid_tax_policy/.test(sql)) {
-      return { rows: [UNRULED_PH_POLICY] }
+      // `assertTaxGovernedForAddress` upper-cases the country before querying.
+      return { rows: binds?.j === "PH" ? [UNRULED_PH_POLICY] : [] }
     }
     throw new Error(`stub SQL runner reached an unexpected query: ${sql}`)
   },
