@@ -181,3 +181,8 @@ Of the ten test failures resolved today, **six were faults in the TESTS, not the
 ## Phase 8 — buyer journey test is NOT passing (2026-12-25)
 - `integration-tests/http/journey/buyer-journey.spec.ts` is written (54 KB) with two new route shims, and stands at **10 of 19 passing**. The first failure is a corroborating row count — `cart_line_item_offer_offer` rows the spec expects after add-to-cart are not there — so the remaining nine cascade from it. Unresolved.
 - ⚠️ The agent that wrote it left **four polling wait-loops** running, each `until`-looping on `pgrep -fc jest`. Because every loop's own command line contains the word "jest", they counted each other and could never see the slot as free — a self-inflicted deadlock that kept the host at load ~3.9 and made the agent report "monitor armed" six times without ever delivering a result. Killed, and the agent stopped. **Lesson for future agent briefs: a wait-loop whose predicate matches its own command line never terminates.**
+- F-30 data owed: 1,107 (seller, variant) pairs have no complete measurement; `bun run ops/intake/check.ts` reports it. Owner must supply the CSV — board §11.3 has the exact fields.
+- F-31 data owed: 5 sellers have offers and no PH origin address. Same check, same section.
+- 50 seeded products carry a weight with `source = UNSET` that no source stands behind — an import must neither trust nor silently overwrite it.
+- `integration-tests/.env.test` ships a password-less `DATABASE_URL`; any suite preferring it over `DB_PASSWORD` dies in SASL. Fixed in ubid-fx; other suites may have the same latent bug.
+- J&T credentials still gate `SERVICEABLE` — supplying measurements and addresses makes the gate passable, not passed.
