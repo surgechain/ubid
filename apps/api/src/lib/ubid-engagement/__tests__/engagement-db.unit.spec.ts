@@ -59,9 +59,12 @@ beforeAll(async () => {
   await a.end()
   client = conn(DB)
   await client.connect()
-  await client.query(
-    fs.readFileSync(path.join(MIGRATIONS, "2026-12-25-ubid-engagement.sql"), "utf8")
-  )
+  for (const f of [
+    "2026-12-25-ubid-engagement.sql",
+    "2026-12-25-ubid-engagement-no-overdraw.sql",
+  ]) {
+    await client.query(fs.readFileSync(path.join(MIGRATIONS, f), "utf8"))
+  }
   // The real tables the scarcity reads join against, in the shape the live
   // database actually has.
   //
@@ -176,6 +179,52 @@ describe("rewards ledger — append-only and idempotent", () => {
     await expect(spend(knex, {
       customer_id: "cus_1", amount_minor: 9999, currency_code: "php", idempotency_key: "s2",
     })).rejects.toThrow(/cannot cover/)
+  })
+
+  it("🔑 two OVERLAPPING spends cannot overdraw — both transactions held open", async () => {
+    await grant(knex, { ...base, amount_minor: 1000, idempotency_key: "conc-fund" })
+
+    // Deterministic, not timing-dependent: both transactions are open and both
+    // INSERTs issued before either commits, so the second genuinely runs while
+    // the first is uncommitted. An earlier version using Promise.all on two
+    // autocommit clients PASSED with the advisory lock removed — it never
+    // actually overlapped, so it proved nothing.
+    const a = conn(DB)
+    const b = conn(DB)
+    await Promise.all([a.connect(), b.connect()])
+    await a.query("BEGIN")
+    await b.query("BEGIN")
+
+    const insert = (c: Client, key: string) =>
+      c.query(
+        `INSERT INTO ubid_engagement_ledger_entry
+           (id, customer_id, amount_minor, currency_code, entry_type, idempotency_key)
+         VALUES ($1,'cus_1',-600,'php','SPEND',$2)`,
+        [`e_${key}`, key]
+      )
+
+    await insert(a, "conc-1")
+    // B's trigger blocks on A's advisory lock, so this cannot resolve until A
+    // commits. Issue it, commit A, then await it.
+    const bInsert = insert(b, "conc-2").then(() => "ok").catch((e: Error) => e.message)
+    await a.query("COMMIT")
+    const bResult = await bInsert
+    await b.query(bResult === "ok" ? "COMMIT" : "ROLLBACK")
+    await Promise.all([a.end(), b.end()])
+
+    expect(bResult).toMatch(/cannot cover/)
+    // Without the lock B's trigger reads the pre-commit balance of 1000,
+    // allows the spend, and this lands at -200.
+    expect((await balanceFor(knex, "cus_1", "php")).balance_minor).toBe(400)
+  })
+
+  it("a grant is never blocked by the overdraw guard", async () => {
+    await Promise.all([
+      grant(knex, { ...base, amount_minor: 100, idempotency_key: "par-1" }),
+      grant(knex, { ...base, amount_minor: 100, idempotency_key: "par-2" }),
+      grant(knex, { ...base, amount_minor: 100, idempotency_key: "par-3" }),
+    ])
+    expect((await balanceFor(knex, "cus_1", "php")).balance_minor).toBe(300)
   })
 
   it("a customer with no entries has a zero balance, not an error", async () => {
