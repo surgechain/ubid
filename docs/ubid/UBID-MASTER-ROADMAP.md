@@ -1986,6 +1986,29 @@ read as plenty is worse.
   agent had a mutation applied at that instant. A better demonstration than its
   52 tests.
 
+
+---
+
+# 10.1 Live commerce — design, 2026-12-25
+
+- **Status** `DESIGNED` · **Engine** Demand / Comparison
+- **Design** [`LIVE_COMMERCE_ENGINEERING_PHASE.md`](./LIVE_COMMERCE_ENGINEERING_PHASE.md)
+  (owner scope 2026-12-25: live selling, Shopee Live style). **No code.**
+- **The governing constraint** the commerce and realtime layers are coded now; the
+  video provider is bought later. Phases L0–L4 must be demonstrable against a fake
+  provider looping a local file, with **no provider account in existence**; the
+  real-provider spike is L5, last.
+- **🔑 Three numbers are deliberately blank**: provider price, Manila
+  glass-to-glass latency, and the auction's anti-snipe cushion `T_extend`. The
+  cushion must exceed the measured **p95** latency, so until L5 measures it the
+  auction **refuses to open a lot** rather than default one — the same refusal
+  discipline as F-30's measurements and PH VAT's rate.
+- **🔑 L4 cannot complete.** Settlement needs Xendit, which is parked. The design
+  stops at the credential boundary and refuses to fake a capture, as group buy's
+  `RefundNotPayable` already does.
+- **What already exists** `/ph/live` is an honest `ComingSoon`; SSE exists for
+  messaging but is one-way, so chat needs a separate WebSocket service; `/ph/videos`
+  renders product **images** and there is no video playback anywhere in this build.
 ---
 
 # 11. Owner decisions outstanding — the numbers, nothing else
