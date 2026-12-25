@@ -1,0 +1,29 @@
+[Unit]
+Description=Mercur storefront (Next.js, standalone)
+After=network.target mercur-api.service
+Wants=mercur-api.service
+
+[Service]
+Type=simple
+User=administrator
+# F-29: run the standalone build the way Next requires. `next start` refuses an
+# output:"standalone" build, prints a warning and exits 0 — which, combined with
+# the old Restart=on-failure, is why the storefront stayed dead from
+# 2026-12-24 21:04 until it was noticed.
+WorkingDirectory=/home/administrator/mercur/apps/storefront/.next/standalone/apps/storefront
+Environment=NODE_ENV=production
+Environment=PORT=3000
+# nginx proxies to 127.0.0.1:3000; do not expose the storefront directly.
+Environment=HOSTNAME=127.0.0.1
+# Refuses to start if the bundle would render unstyled (F-29). A build that
+# runs after ops/storefront-deploy.sh silently discards static/ and public/.
+ExecStartPre=/home/administrator/mercur/ops/storefront-verify.sh
+ExecStart=/usr/local/bin/node server.js
+# Restart on a clean exit too, not only on failure.
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/mercur-storefront.log
+StandardError=append:/var/log/mercur-storefront.err.log
+
+[Install]
+WantedBy=multi-user.target
