@@ -3,9 +3,15 @@ import type {
   AuthenticatedMedusaRequest,
   MedusaResponse,
 } from "@medusajs/framework/http"
+import type { Logger } from "@medusajs/framework/types"
 
 import { flagFor } from "../../../../lib/ubid-engagement/flags"
-import { oddsFor, prizesFor, assertOddsPublishable } from "../../../../lib/ubid-engagement/wheel"
+import {
+  oddsFor,
+  prizesFor,
+  assertWheelUsable,
+  spinFor,
+} from "../../../../lib/ubid-engagement/wheel"
 import type { SqlRunner } from "../../../../lib/ubid-engagement/types"
 
 /**
@@ -27,6 +33,11 @@ import type { SqlRunner } from "../../../../lib/ubid-engagement/types"
  * 🔑 `signed_in` is reported separately so the storefront can tell "sign in to
  * spin" apart from "you have already spun". Collapsing those into one empty
  * state tells a first-time visitor the wheel is finished when it has not begun.
+ *
+ * 🔑 THE SPIN IS READ THROUGH `spinFor`, not through a join of its own. This
+ * route used to run its own query against the prize table, so once a prize row
+ * was edited the GET and the POST reported different amounts for the same spin.
+ * One reader, one answer. `credited_minor` therefore comes from the ledger.
  */
 
 export const WHEEL_FLAG = "welcome_wheel"
@@ -64,11 +75,22 @@ export const GET = async (
   let odds: Awaited<ReturnType<typeof oddsFor>> = []
   try {
     const prizes = await prizesFor(knex, WELCOME_WHEEL_KEY)
-    // Refuse to publish a wheel whose odds do not total 100%. A buyer must
-    // never be shown a table that does not add up.
-    assertOddsPublishable(prizes)
+    // Refuse to publish a wheel whose odds do not total 100%, or that holds a
+    // prize nothing can deliver. A buyer must never be shown a table that does
+    // not add up, nor a prize that pays in fiction.
+    assertWheelUsable(prizes)
     odds = await oddsFor(knex, WELCOME_WHEEL_KEY)
-  } catch {
+  } catch (e) {
+    // Hidden from the buyer — an unpublishable wheel shows as closed, not as a
+    // broken surface — but never from the operator, who is the only person who
+    // can fix it. Swallowing the reason is how a wheel stays silently dark.
+    req.scope
+      .resolve<Logger>(ContainerRegistrationKeys.LOGGER)
+      .warn(
+        `${WELCOME_WHEEL_KEY} wheel refused publication: ${
+          e instanceof Error ? e.message : String(e)
+        }`
+      )
     return res.json(closed(signed_in))
   }
 
@@ -86,14 +108,12 @@ export const GET = async (
     })
   }
 
-  const { rows } = await knex.raw(
-    `SELECT s.id, s.roll_ppm, p.label, p.prize_type, p.credit_minor, p.currency_code
-       FROM ubid_engagement_spin s
-       JOIN ubid_engagement_prize p ON p.id = s.prize_id
-      WHERE s.customer_id = :c AND s.wheel_key = :w AND s.period_key = :p`,
-    { c: customer_id, w: WELCOME_WHEEL_KEY, p: WELCOME_WHEEL_KEY }
+  const spun = await spinFor(
+    knex,
+    customer_id,
+    WELCOME_WHEEL_KEY,
+    WELCOME_WHEEL_KEY
   )
-  const spun = rows[0]
 
   res.json({
     enabled: true,
@@ -104,18 +124,19 @@ export const GET = async (
     signed_in: true,
     spin: spun
       ? {
-          spin_id: String(spun.id),
+          spin_id: spun.spin_id,
+          // Definitionally true on this route: GET never takes a spin, so a
+          // spin reported here is always one already taken.
           replayed: true,
-          credited_minor:
-            spun.credit_minor === null ? null : Number(spun.credit_minor),
+          // From the ledger. The prize's own credit_minor below is what the
+          // prize was WORTH when it was won; this is what was actually paid.
+          credited_minor: spun.credited_minor,
           prize: {
-            label: String(spun.label),
-            prize_type: String(spun.prize_type),
-            credit_minor:
-              spun.credit_minor === null ? null : Number(spun.credit_minor),
-            currency_code:
-              spun.currency_code === null ? null : String(spun.currency_code),
-            promotion_code: null,
+            label: spun.prize.label,
+            prize_type: spun.prize.prize_type,
+            credit_minor: spun.prize.credit_minor,
+            currency_code: spun.prize.currency_code,
+            promotion_code: spun.prize.promotion_code,
           },
         }
       : null,

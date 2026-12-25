@@ -12,6 +12,54 @@ import type { SpinOutcome, WheelState } from "../types"
 
 import { OddsTable } from "./OddsTable"
 
+/** A refusal, paired with whether signing in is the way out of it. */
+type Refusal = { message: string; sign_in: boolean }
+
+/**
+ * Word a refused POST for the buyer.
+ *
+ * ⛔ THE SENTENCE IS PICKED BY STATUS, NEVER COPIED OUT OF THE BODY. The spin
+ * route answers 409 with `RewardRejected`'s own text — "reward rejected — the
+ * wheel has no prizes" — which is a note to whoever maintains the prize table,
+ * not something a buyer should ever read. The read surfaces may echo the API's
+ * sentence because the API writes those for buyers ("today's reward limit");
+ * this one cannot, so every branch here is storefront-authored.
+ *
+ * ⛔ NO BRANCH INVENTS A PRIZE OR RETRIES BY ITSELF. Each one ends in something
+ * the buyer can do: sign in again, or reload and see where their spin stands.
+ */
+const refusalFor = (status: number, transport_error: string): Refusal => {
+  if (status === 401) {
+    // The route refuses before it reads the spin table, so nothing was drawn
+    // and nothing was spent — a session that expired while the page sat open.
+    return {
+      message:
+        "Your sign-in ran out before the spin went through. Sign in again — your spin has not been used.",
+      sign_in: true,
+    }
+  }
+  if (status === 404) {
+    return {
+      message: "The welcome wheel is not running right now.",
+      sign_in: false,
+    }
+  }
+  if (status === 409 || status >= 500) {
+    // Says nothing about whether the spin survived, because a 409 covers both
+    // a prize table that will not publish (spin untouched) and a spin that was
+    // consumed but could not be read back. The server knows which; a reload
+    // asks it instead of guessing here.
+    return {
+      message:
+        "uBid could not complete that spin. Reload this page to see whether your spin is still available.",
+      sign_in: false,
+    }
+  }
+  // Status 0: the POST never arrived. `transport_error` is actions.ts's own
+  // sentence for that, already written for a buyer.
+  return { message: transport_error, sign_in: false }
+}
+
 /**
  * The welcome wheel.
  *
@@ -39,18 +87,18 @@ export const SpinWheel = ({ state }: { state: WheelState }) => {
   // rendered from the record, not from anything this session did.
   const [outcome, setOutcome] = useState<SpinOutcome | null>(state.spin)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [refusal, setRefusal] = useState<Refusal | null>(null)
 
   const spin = async () => {
     setBusy(true)
-    setError(null)
+    setRefusal(null)
     const res = await spinWheelAction()
     setBusy(false)
 
     if (!res.ok) {
       // A refusal is a refusal. No prize is invented to soften it and nothing is
       // rendered optimistically while it is pending.
-      setError(res.error)
+      setRefusal(refusalFor(res.status, res.error))
       return
     }
 
@@ -67,6 +115,11 @@ export const SpinWheel = ({ state }: { state: WheelState }) => {
   // first-time visitor "no spin available" reads as "this is over" when in fact
   // it has not started for them yet.
   const mustSignIn = !state.signed_in && outcome === null
+  // `signed_in` is a snapshot from render time, so a JWT that expires while the
+  // page is open refuses the POST with the Spin button still on screen. The
+  // sign-in link has to follow the refusal as well as the snapshot, or that
+  // buyer reads "sign in again" next to no way to do it.
+  const showSignIn = mustSignIn || refusal?.sign_in === true
 
   return (
     <div data-testid="spin-wheel">
@@ -89,38 +142,42 @@ export const SpinWheel = ({ state }: { state: WheelState }) => {
                 : "This account has already used its spin. The result it drew is on your account and nothing further is owed."}
           </p>
 
-          {mustSignIn ? (
-            <LocalizedClientLink
-              href="/login"
-              className="inline-flex h-12 items-center rounded-sm bg-action px-6 text-sm font-semibold uppercase text-action-on-primary transition-colors hover:bg-action-hover"
-              data-testid="spin-wheel-signin"
-            >
-              Sign in to spin
-            </LocalizedClientLink>
+          {/* Above the controls, not under them: the refusal names what to do
+              next, and the control that does it sits directly below. */}
+          {refusal ? (
+            <p className="label-md mb-5 max-w-[62ch] text-negative" data-testid="spin-wheel-error" role="alert">
+              {refusal.message}
+            </p>
           ) : null}
 
-          {canSpin ? (
-            <Button
-              onClick={spin}
-              loading={busy}
-              disabled={busy}
-              size="large"
-              className="uppercase"
-              data-testid="spin-wheel-spin"
-            >
-              Spin
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-3">
+            {showSignIn ? (
+              <LocalizedClientLink
+                href="/login"
+                className="inline-flex h-12 items-center rounded-sm bg-action px-6 text-sm font-semibold uppercase text-action-on-primary transition-colors hover:bg-action-hover"
+                data-testid="spin-wheel-signin"
+              >
+                Sign in to spin
+              </LocalizedClientLink>
+            ) : null}
+
+            {canSpin ? (
+              <Button
+                onClick={spin}
+                loading={busy}
+                disabled={busy}
+                size="large"
+                className="uppercase"
+                data-testid="spin-wheel-spin"
+              >
+                Spin
+              </Button>
+            ) : null}
+          </div>
 
           {busy ? (
             <p className="label-md mt-4 text-secondary" data-testid="spin-wheel-pending" aria-live="polite">
               Asking uBid for your result&hellip;
-            </p>
-          ) : null}
-
-          {error ? (
-            <p className="label-md mt-4 text-negative" data-testid="spin-wheel-error" role="alert">
-              {error}
             </p>
           ) : null}
         </div>

@@ -8,15 +8,16 @@
  *
  *   wallet    ← apps/api/src/api/store/ubid/wallet/route.ts
  *   missions  ← apps/api/src/api/store/ubid/missions/route.ts
- *   wheel     ← apps/api/src/lib/ubid-engagement/wheel.ts   (NO HTTP ROUTE YET)
- *   check-in  ← apps/api/src/lib/ubid-engagement/checkin.ts (NO HTTP ROUTE YET)
+ *   wheel     ← apps/api/src/api/store/ubid/wheel/route.ts  (+ wheel/spin)
+ *   check-in  ← apps/api/src/api/store/ubid/checkin/route.ts
  *
- * ⚠️ The wheel and check-in engines exist and are complete, but nothing exposes
- * them over HTTP: there is no `store/ubid/wheel` and no `store/ubid/checkin`.
- * The two types below are therefore the LIBRARY's own return types, which a
- * route must serialise verbatim when one is written. Until then the fetchers
- * resolve to `unavailable` and those pages say so plainly rather than drawing a
- * wheel that cannot turn.
+ * ⚠️ `WheelState` and `CheckinState` are not quite a library return type: their
+ * routes wrap the engine's own shape with the fields only a request can answer
+ * — the feature flag's `enabled`, and for the wheel `can_spin` and `signed_in`,
+ * which are the server's ruling on THIS caller. Anything added here has to be a
+ * field the route actually sends; a component cannot widen the payload by
+ * widening the type, and a field the route does not send arrives `undefined`
+ * however this file declares it.
  */
 
 /** Minor units — centavos. Never divide these anywhere but `formatMinor`. */
@@ -99,7 +100,14 @@ export interface MissionClaimOk {
 
 /* ------------------------------------------------------------------- wheel */
 
-/** `PublishedOdds` in lib/ubid-engagement/wheel.ts. */
+/**
+ * `PublishedOdds` in lib/ubid-engagement/wheel.ts.
+ *
+ * ⚠️ NO AMOUNT. `oddsFor` publishes label, chance and type only, so nothing that
+ * renders this table can rank prizes by worth — and `label` is free text, never
+ * to be parsed for a number. A surface that wants to name one prize must pick it
+ * by chance and say so (see WheelTeaser), not guess at value.
+ */
 export interface PublishedOdds {
   label: string
   /** Already a percentage, e.g. 12.5. Rendered, never recomputed. */

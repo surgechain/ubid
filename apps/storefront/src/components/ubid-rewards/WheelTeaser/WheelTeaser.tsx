@@ -1,6 +1,7 @@
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 import { fetchWheel } from "../fetch"
+import { formatChance } from "../money"
 
 /**
  * The welcome wheel's entry point on the home page.
@@ -14,10 +15,20 @@ import { fetchWheel } from "../fetch"
  * uBid cannot be reached. A home page with no wheel band is the honest state of
  * a wheel that is not running — never a placeholder, never a "coming soon".
  *
- * ⛔ NO PRIZE IS NAMED AS AN EXPECTATION. The band shows the best prize beside
- * its real chance and the chance of nothing, both straight from the published
- * table. Leading with "win ₱50" while a 50% chance of nothing goes unmentioned
- * is the specific thing this wheel is built not to do.
+ * ⛔ IT NEVER INVITES A SPIN THAT DOES NOT EXIST. An account that has spent its
+ * spin gets no band at all. Inviting it to "spin the welcome wheel" on every
+ * visit and landing it on "No spin available" is a lie told by the home page and
+ * corrected by the destination — and the result it already drew is on the
+ * rewards page and in the coupon wallet, which is where a finished spin belongs.
+ * A band restating it here would be a second copy of a ledger row, free to drift.
+ *
+ * ⛔ "MOST LIKELY", NEVER "BEST". The published table carries a label, a chance
+ * and a prize type — no amount — so this band cannot rank prizes by worth and
+ * does not pretend to. It names the prize with the HIGHEST chance, which is the
+ * opposite of the usual trick: leading with the rarest prize as if it were the
+ * expected one. The chance of no prize sits in the same sentence, because
+ * "win ₱50" with a 50% chance of nothing left unsaid is the specific thing this
+ * wheel is built not to do.
  *
  * ⛔ NOT A POPUP. It is a band in the page flow: a first-time visitor sees it
  * without anything being thrown over what they came for, and without a
@@ -32,13 +43,23 @@ export const WheelTeaser = async () => {
     return null
   }
 
-  const odds = wheel.data.odds
-  const best = odds
+  const { odds, can_spin, signed_in } = wheel.data
+
+  // ⚠️ `can_spin` ALONE IS THE WRONG GATE. The route reports it false for an
+  // anonymous reader too — a spin is per account — so gating on it by itself
+  // would hide the band from the exact first-time visitor it was built for.
+  // Both halves are required: a signed-in account with no spin left is the one
+  // reader who must not be invited.
+  if (signed_in && !can_spin) {
+    return null
+  }
+
+  const likeliest = odds
     .filter((o) => o.prize_type !== "NOTHING")
-    .sort((a, b) => a.chance_percent - b.chance_percent)[0]
+    .sort((a, b) => b.chance_percent - a.chance_percent)[0]
   const nothing = odds.find((o) => o.prize_type === "NOTHING")
 
-  if (!best) {
+  if (!likeliest) {
     // Every outcome is "no prize". There is nothing to invite anyone to.
     return null
   }
@@ -57,12 +78,17 @@ export const WheelTeaser = async () => {
           <h2 id="ubid-wheel-teaser-title" className="heading-md mb-2 text-primary">
             Spin the welcome wheel
           </h2>
+          {/* formatChance, not raw interpolation: the odds table on the
+              destination page renders the same numbers through it, and one
+              chance reading "70.0001%" here and "70%" there is two answers to
+              the same question. */}
           <p className="label-md text-secondary">
             No purchase needed, and buying something does not change your
-            chances. {best.label} at {best.chance_percent}%
-            {nothing ? `, no prize at ${nothing.chance_percent}%` : ""} — uBid
-            publishes every outcome before you spin and picks the result on its
-            own servers.
+            chances. Most likely prize: {likeliest.label} at{" "}
+            {formatChance(likeliest.chance_percent)}
+            {nothing ? `, no prize at ${formatChance(nothing.chance_percent)}` : ""} —
+            uBid publishes every outcome before you spin and picks the result on
+            its own servers.
           </p>
         </div>
 

@@ -78,9 +78,13 @@ export const claimMissionAction = async (mission_key: string) =>
 /**
  * POST /store/ubid/wheel/spin — take this period's spin.
  *
- * ⚠️ NOT DEPLOYED. `spin()` exists in lib/ubid-engagement/wheel.ts; no route
- * calls it. Until one does this returns a 404 and the page keeps saying the
- * wheel is unavailable — it does not fabricate an outcome to fill the gap.
+ * 🔑 DEPLOYED at `apps/api/src/api/store/ubid/wheel/spin/route.ts`, which calls
+ * `spin()` in lib/ubid-engagement/wheel.ts and serialises its result verbatim.
+ *
+ * ⚠️ ITS REFUSALS ARE NOT ALL BUYER-FACING. A 409 carries `RewardRejected`'s own
+ * words, written for whoever maintains the prize table. `status` is returned
+ * beside `error` so the caller can word the refusal itself rather than print
+ * that — see `refusalFor` in SpinWheel.tsx.
  */
 export const spinWheelAction = async () =>
   post<SpinOutcome>("/store/ubid/wheel/spin")
@@ -88,7 +92,7 @@ export const spinWheelAction = async () =>
 /**
  * POST /store/ubid/checkin — check in for today.
  *
- * ⚠️ NOT DEPLOYED. `checkIn()` exists in lib/ubid-engagement/checkin.ts; no
- * route calls it.
+ * 🔑 DEPLOYED at `apps/api/src/api/store/ubid/checkin/route.ts`, which calls
+ * `checkIn()` in lib/ubid-engagement/checkin.ts.
  */
 export const checkInAction = async () => post<CheckinResult>("/store/ubid/checkin")

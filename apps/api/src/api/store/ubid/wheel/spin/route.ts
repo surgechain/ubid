@@ -23,6 +23,13 @@ import { WHEEL_FLAG, WELCOME_WHEEL_KEY } from "../route"
  * 🔑 A replay returns the ORIGINAL prize with `replayed: true` rather than
  * a fresh one. One spin per account per period is a unique index, so a
  * concurrent second request loses the race and reads back the first result.
+ * A replay also RE-ATTEMPTS the grant, which is the only repair path for a
+ * spin whose credit never landed — see `settleSpin` in the wheel library.
+ *
+ * 🔑 `credited_minor` is the ledger's amount for this spin, not the prize
+ * table's. `prize.credit_minor` is what the prize was worth when it was won,
+ * taken from the spin's own odds snapshot. When the two disagree the buyer is
+ * being told the truth about both, which is the point.
  */
 
 const customerOf = (req: AuthenticatedMedusaRequest): string | null =>
@@ -62,12 +69,16 @@ export const POST = async (
         prize_type: result.prize.prize_type,
         credit_minor: result.prize.credit_minor,
         currency_code: result.prize.currency_code,
-        promotion_code: null,
+        // Reported as stored rather than hardcoded null. A COUPON prize — the
+        // only shape that could carry one — cannot reach this line: the wheel
+        // refuses to spin at all while nothing can issue a coupon code.
+        promotion_code: result.prize.promotion_code,
       },
     })
   } catch (e) {
     if (e instanceof RewardRejected) {
-      // A wheel whose odds do not total 100% is refused rather than spun.
+      // A wheel whose odds do not total 100%, or that holds a prize nothing can
+      // deliver, is refused rather than spun. The message names which.
       return res.status(409).json({ message: e.message })
     }
     throw e
