@@ -361,3 +361,54 @@ describe("the spin itself cannot change the outcome", () => {
     expect(firstTenth).toBeGreaterThan(lastTenth)
   })
 })
+
+describe("wording the preview is not allowed to use", () => {
+  /**
+   * A wheel that pays nothing can still mislead with a sentence. These are the
+   * phrases the owner ruled out, checked against every file that can render
+   * text in the popup, so a future edit has to fail here first.
+   */
+  it("never claims a guarantee, a certainty, or scarcity it cannot show", () => {
+    const fs = require("fs")
+    const path = require("path")
+    const dir = path.join(__dirname, "..")
+
+    const forbidden: [RegExp, string][] = [
+      [/\bguarantee/i, "a guarantee"],
+      [/\b100\s?%/, "a 100% claim"],
+      [/\bonly you\b/i, '"only you"'],
+      [/\bexpires? in\b/i, "a countdown"],
+      [/\blast chance\b/i, '"last chance"'],
+      [/\b\d+ left\b/i, "a fake stock count"],
+      [/\bcredit score\b/i, "a credit score"],
+    ]
+
+    const files = fs
+      .readdirSync(dir)
+      .filter((f: string) => /\.tsx?$/.test(f))
+
+    expect(files.length).toBeGreaterThan(4)
+
+    for (const file of files) {
+      const src: string = fs.readFileSync(path.join(dir, file), "utf8")
+      // Only the strings a visitor can READ. Comments explain the rules and
+      // naturally name the phrases they forbid, and CSS is full of "100%"
+      // gradient stops that mean nothing to a reader — both are stripped, or
+      // the check would fire on its own documentation and on a linear-gradient.
+      const visible = src
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "")
+        .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+        .replace(/style=\{\{[\s\S]*?\}\}/g, "")
+        .replace(/className=(\{`[\s\S]*?`\}|"[^"]*")/g, "")
+
+      for (const [pattern, what] of forbidden) {
+        expect({ file, found: what, hit: pattern.test(visible) }).toEqual({
+          file,
+          found: what,
+          hit: false,
+        })
+      }
+    }
+  })
+})

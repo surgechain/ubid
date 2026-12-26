@@ -177,3 +177,34 @@ button:disabled svg path {
     animation: none;
   }
 }
+
+/* The demo wheel's spin button: a slow glow, not a bounce.
+   ⚠️ It pulses the GLOW, never the size. A transform that never settles makes
+   the button a moving target: it is harder to hit, and an automated check can
+   never call it stable enough to click. Delete with the demo wheel
+   (see FIX_BEFORE_LAUNCH.md). */
+@keyframes ubid-wheel-spin-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 8px 22px rgba(254, 130, 4, 0.4),
+      0 0 0 0 rgba(254, 130, 4, 0.35),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 8px 26px rgba(254, 130, 4, 0.6),
+      0 0 0 10px rgba(254, 130, 4, 0),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+}
+
+.ubid-wheel-spin-pulse {
+  animation: ubid-wheel-spin-pulse 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ubid-wheel-spin-pulse {
+    animation: none;
+  }
+}

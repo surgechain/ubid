@@ -37,6 +37,11 @@ export interface DemoWheelDriver {
    * has to be able to show it.
    */
   spinTo(sliceIndex: number): Promise<void>
+  /**
+   * The wheel's current rotation in degrees, read every frame by the label
+   * overlay so the text can counter-rotate and stay upright while it orbits.
+   */
+  getRotation(): number
   /** Release the canvas and any frame loop. */
   destroy(): void
 }
@@ -91,13 +96,15 @@ export const createSpinWheelDriver = async (
   let resolveRest: (() => void) | null = null
 
   const wheel = new Wheel(container, {
+    // ⛔ NO LABELS ON THE CANVAS. The engine rotates each label with its slice,
+    // which leaves half the wheel reading upside down. uBid draws the labels as
+    // an HTML layer above the canvas instead, counter-rotated so every one of
+    // them stays upright through the whole turn.
     items: options.slices.map((slice) => ({
-      label: slice.label,
       // ⛔ Every colour is checked here. `ctx.fillStyle` ignores a value it
       // cannot parse instead of throwing, so an unresolved `var(--token)` would
       // paint the whole wheel black and look like a render failure.
       backgroundColor: assertCanvasColor(slice.background),
-      labelColor: assertCanvasColor(slice.foreground),
     })),
     // ⛔ No dragging. An interactive wheel can be flung by the visitor, which
     // would stop it wherever physics left it rather than on the drawn slice.
@@ -107,14 +114,7 @@ export const createSpinWheelDriver = async (
     borderWidth: 3,
     lineColor: assertCanvasColor(options.lineColor),
     lineWidth: 1.5,
-    itemLabelFont: "Instrument Sans, system-ui, sans-serif",
-    itemLabelFontSizeMax: 15,
-    itemLabelAlign: "right",
-    itemLabelRadius: 0.95,
-    itemLabelRadiusMax: 0.18,
-    itemLabelRotation: 0,
-    itemLabelBaselineOffset: -0.06,
-    radius: 0.98,
+    radius: 0.99,
     onCurrentIndexChange: (event: { currentIndex: number }) => {
       options.onSliceChange?.(event.currentIndex)
     },
@@ -145,6 +145,7 @@ export const createSpinWheelDriver = async (
           easeOutHeavy
         )
       }),
+    getRotation: () => wheel.rotation,
     destroy: () => {
       resolveRest = null
       wheel.remove()

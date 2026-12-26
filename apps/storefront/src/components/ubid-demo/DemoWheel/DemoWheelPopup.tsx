@@ -124,36 +124,50 @@ export const DemoWheelPopup = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-stretch justify-center md:items-center md:p-4"
       data-testid="demo-wheel-popup"
     >
+      {/* Dimmed page, then a dark warm room for the wheel to sit in. The page
+          behind must still read as the page behind: it is dimmed, not hidden. */}
       <div
-        className="absolute inset-0 bg-tertiary/60 backdrop-blur-sm"
+        className="absolute inset-0"
         onClick={close}
         aria-hidden="true"
+        style={{
+          background:
+            "radial-gradient(70% 50% at 50% 38%, rgba(74,36,0,0.94) 0%, rgba(26,12,2,0.96) 55%, rgba(10,6,2,0.97) 100%)",
+          backdropFilter: "blur(3px)",
+        }}
       />
+
+      {/* ⛔ BOUNDED HEIGHT, SCROLLING BODY. Body scroll is locked while this is
+          open, so anything taller than the viewport would be unreachable rather
+          than merely off screen: at 390 px the result plus the bonus offer is
+          about 1700 px tall, and "No thanks" fell off the bottom with no way to
+          get to it. Header and footer stay put, so the demo ribbon is on screen
+          at every scroll position. */}
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="ubid-demo-wheel-popup-title"
-        /* ⛔ BOUNDED HEIGHT, SCROLLING BODY. Body scroll is locked while this
-           is open, so anything taller than the viewport would be unreachable
-           rather than merely off screen: at 390 px the result plus the bonus
-           offer is about 1700 px tall, and "No thanks" fell off the bottom
-           with no way to get to it. The header and footer stay put so the
-           demo label is on screen at every scroll position. */
-        className="relative z-10 flex max-h-[92dvh] w-full max-w-[420px] flex-col overflow-hidden rounded-sm bg-primary shadow-lg md:max-w-[760px]"
+        className="relative z-10 flex h-full w-full max-w-[420px] flex-col md:h-auto md:max-h-[92dvh] md:rounded-lg"
       >
-        <div className="flex shrink-0 items-start justify-between gap-4 border-b px-4 py-3">
-          <div>
+        <div className="flex shrink-0 items-start justify-between gap-4 px-5 pb-3 pt-5">
+          <div className="min-w-0">
             <h2
               id="ubid-demo-wheel-popup-title"
-              className="heading-sm uppercase text-primary"
+              className="heading-md text-white"
             >
-              Spin the welcome wheel
+              Spin the Welcome Wheel
             </h2>
-            <p className="label-sm font-semibold uppercase text-negative">
+            {/* The ribbon. Pinned in the header, outside the scrolling body, so
+                it cannot be scrolled away from at any stage of either wheel. */}
+            <p
+              className="label-sm mt-2 inline-block rounded-full px-3 py-1 font-semibold uppercase tracking-[0.12em] text-white"
+              style={{ background: "rgb(var(--red-600))" }}
+              data-testid="demo-wheel-ribbon"
+            >
               Demo only — no credit paid
             </p>
           </div>
@@ -162,18 +176,30 @@ export const DemoWheelPopup = ({
             type="button"
             onClick={close}
             aria-label="Close"
-            className="shrink-0 rounded-sm p-1 text-secondary hover:text-primary"
+            className="shrink-0 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
             data-testid="demo-wheel-popup-close"
           >
             <CloseIcon size={20} />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5">{children}</div>
+        {/* `m-auto` on the inner block centres short content without
+            breaking scrolling when it is tall — `justify-center` on the
+            scroller would clip the top instead. */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-2 pt-1">
+          <div className="m-auto w-full">{children}</div>
+        </div>
 
-        <div className="shrink-0 border-t px-4 py-3">
-          <Button variant="tonal" className="w-full" onClick={close}>
-            No thanks
+        <div className="shrink-0 px-5 pb-5 pt-3">
+          {/* ⚠️ "Close", not "No thanks". The bonus offer has its own
+              "No thanks" that declines the second wheel; two buttons with the
+              same words doing different things is a trap. */}
+          <Button
+            variant="tonal"
+            className="w-full border border-white/25 bg-white/10 text-white hover:bg-white/20"
+            onClick={close}
+          >
+            Close
           </Button>
         </div>
       </div>

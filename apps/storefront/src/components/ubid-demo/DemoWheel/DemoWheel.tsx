@@ -68,19 +68,22 @@ type Table = "main" | "bonus"
  */
 type Tone = { background: [string, string]; foreground: [string, string] }
 
-const BLUE: Tone = {
-  background: ["--brand-50", "rgb(222, 237, 255)"],
-  foreground: ["--brand-900", "rgb(1, 18, 74)"],
-}
-const AMBER: Tone = {
-  background: ["--accent-300", "rgb(255, 160, 71)"],
+/** Warm cream. Always "no prize", on both wheels, so the colour means one
+ *  thing wherever it appears. */
+const CREAM: Tone = {
+  background: ["--accent-50", "rgb(255, 235, 213)"],
   foreground: ["--accent-900", "rgb(74, 36, 0)"],
 }
 const ORANGE: Tone = {
-  background: ["--accent-500", "rgb(229, 114, 0)"],
+  background: ["--accent-400", "rgb(254, 130, 4)"],
   foreground: ["--neutral-0", "rgb(255, 255, 255)"],
 }
-const DEEP: Tone = {
+const DEEP_ORANGE: Tone = {
+  background: ["--accent-600", "rgb(194, 95, 0)"],
+  foreground: ["--neutral-0", "rgb(255, 255, 255)"],
+}
+/** uBid blue, reserved for the top prize on each wheel. */
+const BLUE: Tone = {
   background: ["--brand-600", "rgb(0, 92, 209)"],
   foreground: ["--neutral-0", "rgb(255, 255, 255)"],
 }
@@ -97,14 +100,14 @@ const TABLES: Record<
   main: {
     prizes: DEMO_PRIZES,
     layout: DEMO_SLICES,
-    tones: [BLUE, AMBER, ORANGE, DEEP],
-    faceLabels: ["No prize", "₱5", "₱20", "₱50"],
+    tones: [CREAM, ORANGE, DEEP_ORANGE, BLUE],
+    faceLabels: ["", "₱5", "₱20", "₱50"],
   },
   bonus: {
     prizes: DEMO_BONUS_PRIZES,
     layout: DEMO_BONUS_SLICES,
-    tones: [BLUE, AMBER, DEEP],
-    faceLabels: ["No prize", "₱2", "₱10"],
+    tones: [CREAM, ORANGE, BLUE],
+    faceLabels: ["", "₱2", "₱10"],
   },
 }
 
@@ -126,18 +129,30 @@ const BUILDERS: Record<Table, () => DemoWheelSlice[]> = {
   bonus: sliceBuilder("bonus"),
 }
 
+/**
+ * The published table, compact, on one line where it fits.
+ *
+ * ⛔ ALWAYS SHOWN BEFORE A SPIN, never only after. Odds a visitor can read only
+ * once the wheel has stopped are not published odds.
+ */
 const Odds = ({ prizes, title }: { prizes: DemoPrize[]; title: string }) => (
-  <div className="mt-4" data-testid="demo-wheel-odds">
-    <p className="label-sm mb-1 font-semibold text-secondary">{title}</p>
-    <ul className="label-sm text-secondary">
-      {prizes.map((p) => (
-        <li key={p.label} className="flex justify-between gap-4">
-          <span>{p.label}</span>
-          <span className="tabular-nums">{chancePercent(p)}%</span>
-        </li>
-      ))}
-    </ul>
+  <div className="mt-3 text-center" data-testid="demo-wheel-odds">
+    <p className="label-sm font-semibold uppercase tracking-[0.1em] text-white/60">
+      {title}
+    </p>
+    <p className="label-sm mt-1 text-white/85">
+      {prizes
+        .map((p) => `${p.label.replace("DEMO · ", "")} ${chancePercent(p)}%`)
+        .join("  ·  ")}
+    </p>
   </div>
+)
+
+/** What the cream slices mean, since they carry no label of their own. */
+const CreamLegend = () => (
+  <p className="label-sm mt-2 text-center text-white/55">
+    Cream slices pay nothing.
+  </p>
 )
 
 const ResultCard = ({
@@ -150,13 +165,13 @@ const ResultCard = ({
   children?: React.ReactNode
 }) => (
   <div
-    className="rounded-sm border bg-component p-4 text-center"
+    className="rounded-lg border border-white/15 bg-white/[0.07] p-4 text-center"
     data-testid={bonus ? "demo-wheel-bonus-result" : "demo-wheel-result"}
     data-prize-type={prize.prize_type}
     aria-live="polite"
   >
-    <h3 className="heading-sm text-primary">{prize.label}</h3>
-    <p className="label-sm mt-2 text-secondary">
+    <h3 className="heading-sm text-white">{prize.label}</h3>
+    <p className="label-sm mt-2 text-white/75">
       {prize.prize_type === "NOTHING"
         ? "That is the outcome that was drawn."
         : "In the live wheel this would be paid into your uBid credit. In this preview nothing is paid and nothing is recorded."}
@@ -251,7 +266,7 @@ export const DemoWheel = () => {
 
   return (
     <div
-      className="relative flex flex-col items-center gap-5 md:flex-row md:items-center md:gap-7"
+      className="relative flex w-full flex-col items-center"
       data-testid="demo-wheel"
     >
       {celebrate ? <Confetti key={stage} /> : null}
@@ -263,25 +278,34 @@ export const DemoWheel = () => {
         onReady={onReady}
       />
 
-      <div className="w-full md:min-w-0 md:flex-1">
+      <div className="mt-4 w-full">
         {stage === "idle" ? (
           <>
-            <Button
+            <button
+              type="button"
               onClick={spin}
-              size="large"
-              className="w-full uppercase"
               disabled={!engineReady}
               data-testid="demo-wheel-spin"
+              className={`heading-sm w-full rounded-full px-6 py-4 uppercase tracking-[0.08em] text-white shadow-lg transition-opacity disabled:opacity-60 ${
+                reduced || !engineReady ? "" : "ubid-wheel-spin-pulse"
+              }`}
+              style={{
+                background:
+                  "linear-gradient(180deg, rgb(var(--accent-300)) 0%, rgb(var(--accent-500)) 100%)",
+                boxShadow:
+                  "0 8px 22px rgba(254,130,4,0.45), inset 0 1px 0 rgba(255,255,255,0.45)",
+              }}
             >
               {engineReady ? "Spin" : "Loading the wheel…"}
-            </Button>
+            </button>
             <Odds prizes={DEMO_PRIZES} title="Published odds" />
+            <CreamLegend />
           </>
         ) : null}
 
         {busy || stage === "bonus_pending" ? (
           <p
-            className="label-md text-center text-secondary"
+            className="label-md text-center text-white/80"
             aria-live="polite"
             data-testid="demo-wheel-pending"
           >
@@ -295,38 +319,41 @@ export const DemoWheel = () => {
               <Odds prizes={DEMO_PRIZES} title="Published odds" />
             </ResultCard>
 
-            <div className="mt-4 rounded-sm border bg-component p-4">
-              <h4 className="label-md font-semibold text-primary">
+            <div className="mt-4 rounded-lg border border-white/15 bg-white/[0.07] p-4">
+              <h4 className="label-md font-semibold text-white">
                 One more spin, if you want it
               </h4>
-              <p className="label-sm mt-1 text-secondary">
+              <p className="label-sm mt-1 text-white/75">
                 A second wheel with smaller prizes and a lower chance of winning
                 than the first. Nothing is paid either way.
               </p>
               <Odds
                 prizes={DEMO_BONUS_PRIZES}
-                title="Published odds on the second wheel"
+                title="Odds on the second wheel"
               />
               {/* Declining is a real button of the same size, not a grey line
                   of text tucked under a bright one. */}
               <div className="mt-4 grid grid-cols-2 gap-3">
-                <Button
+                <button
+                  type="button"
                   onClick={acceptBonus}
-                  size="large"
-                  className="uppercase"
                   data-testid="demo-wheel-bonus-accept"
+                  className="label-md rounded-full px-4 py-3 font-semibold uppercase text-white"
+                  style={{
+                    background:
+                      "linear-gradient(180deg, rgb(var(--accent-300)) 0%, rgb(var(--accent-500)) 100%)",
+                  }}
                 >
                   Spin again
-                </Button>
-                <Button
+                </button>
+                <button
+                  type="button"
                   onClick={() => setStage("bonus_result")}
-                  variant="tonal"
-                  size="large"
-                  className="uppercase"
                   data-testid="demo-wheel-bonus-decline"
+                  className="label-md rounded-full border border-white/25 bg-white/10 px-4 py-3 font-semibold uppercase text-white"
                 >
                   No thanks
-                </Button>
+                </button>
               </div>
             </div>
           </>
@@ -338,11 +365,11 @@ export const DemoWheel = () => {
               <ResultCard prize={bonusPrize} bonus>
                 <Odds
                   prizes={DEMO_BONUS_PRIZES}
-                  title="Published odds on the second wheel"
+                  title="Odds on the second wheel"
                 />
               </ResultCard>
               <p
-                className="label-sm mt-3 text-center text-secondary"
+                className="label-sm mt-3 text-center text-white/60"
                 data-testid="demo-wheel-end"
               >
                 That is the end of the preview. There is no third wheel.
@@ -350,7 +377,7 @@ export const DemoWheel = () => {
             </>
           ) : (
             <p
-              className="label-md text-center text-secondary"
+              className="label-md text-center text-white/80"
               data-testid="demo-wheel-end"
             >
               That is the end of the preview. There is no third wheel.

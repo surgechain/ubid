@@ -7,3 +7,6 @@ RESTART mercur-storefront — 2026-12-26 04:09 UTC — reason: edge lights were 
 RESTART mercur-storefront — 2026-12-26 04:13 UTC — reason: keep the static 3D tilt under prefers-reduced-motion. Storefront only.
 RESTART mercur-storefront — 2026-12-26 04:20 UTC — reason: stage 2, bonus second wheel and confetti. Storefront only.
 RESTART mercur-storefront — 2026-12-26 04:24 UTC — reason: popup taller than the phone viewport with body scroll locked; bounded height + scrolling body. Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:46 UTC — reason: demo wheel visual direction (dark immersive column, bronze rim, upright labels, pin pointer). Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:51 UTC — reason: spin button pulsed its size and was never a stable click target; pulse the glow instead. Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:55 UTC — reason: two buttons labelled No thanks did different things; vertical centring. Storefront only.

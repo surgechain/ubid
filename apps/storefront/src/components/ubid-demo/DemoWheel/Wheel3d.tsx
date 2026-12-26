@@ -1,28 +1,34 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { DemoWheelDriver, DemoWheelSlice } from "./driver"
 import { createSpinWheelDriver } from "./driver"
 import { resolveToken } from "./tokens"
 
 /**
- * The wheel as the visitor sees it: a tilted disc with a beveled rim, edge
- * lights and a pointer that flicks as each slice passes.
+ * The wheel as the visitor sees it: a tilted disc in a bronze rim with lights,
+ * a teardrop pin at twelve o'clock, a glossy hub, and labels that stay upright.
  *
- * 🔑 ALL OF THE 3D IS CSS. The face is a flat canvas drawn by the engine; the
- * depth comes from `perspective` plus `rotateX` on a wrapper, with the rim and
- * lights as layers in the same 3D space. The browser composites the whole thing
- * on the GPU, so a mid-range phone animates one transform rather than redrawing
- * geometry. A real-geometry version is noted as an option in
- * FIX_BEFORE_LAUNCH.md; it would cost ~160 kB of three.js for the same picture.
+ * 🔑 THE LABELS ARE HTML, NOT CANVAS. The engine rotates each label with its
+ * slice, which leaves the bottom half of any wheel reading upside down. Here
+ * the labels are a layer above the canvas: each one orbits with the wheel and
+ * counter-rotates by the same angle, so it is upright at every frame.
  *
- * ⛔ THE ENGINE IS LOADED ON MOUNT, NOT ON PAGE LOAD. This component is only
- * mounted inside the open popup, so `spin-wheel` is fetched the moment the
- * popup appears and never for a visitor who does not see it.
+ * 🔑 ONE WRITE PER FRAME. The orbit angle goes into a single CSS custom
+ * property on the layer; all twenty labels consume it in their own `calc()`.
+ * Writing twenty transforms from JavaScript each frame is what makes this kind
+ * of overlay stutter on a mid-range phone.
+ *
+ * 🔑 ALL OF THE 3D IS CSS. The face is a flat canvas; the depth is
+ * `perspective` plus `rotateX`, composited on the GPU. A real-geometry version
+ * is noted as an option in FIX_BEFORE_LAUNCH.md.
  */
 
-const TILT_DEGREES = 20
+const TILT_DEGREES = 18
+
+/** Where the labels sit, as a fraction of the face's radius. */
+const LABEL_RADIUS = 0.68
 
 export interface Wheel3dHandle {
   spinTo: (sliceIndex: number) => Promise<void>
@@ -34,21 +40,46 @@ export const Wheel3d = ({
   onReady,
 }: {
   /**
-   * Called inside the mount effect, not during render.
-   *
-   * ⛔ The slice colours are read from the document's computed style, and a
-   * "use client" component is still rendered on the server first — where there
-   * is no document. Building them during render would bake the fallbacks in.
+   * Called inside the mount effect, not during render: the slice colours are
+   * read from the document's computed style, and a "use client" component is
+   * still rendered on the server first, where there is no document.
    */
   buildSlices: () => DemoWheelSlice[]
   reducedMotion: boolean
-  /** Handed the driver once the engine has loaded and the face is drawn. */
   onReady: (handle: Wheel3dHandle | null) => void
 }) => {
   const faceRef = useRef<HTMLDivElement>(null)
+  const labelLayerRef = useRef<HTMLDivElement>(null)
   const driverRef = useRef<DemoWheelDriver | null>(null)
+  const frameRef = useRef<number | null>(null)
+  const [slices, setSlices] = useState<DemoWheelSlice[]>([])
   const [flick, setFlick] = useState(0)
   const [failed, setFailed] = useState(false)
+
+  const syncLabels = useCallback(() => {
+    const layer = labelLayerRef.current
+    const driver = driverRef.current
+    if (layer && driver) {
+      layer.style.setProperty("--wheel-rot", `${driver.getRotation()}deg`)
+    }
+  }, [])
+
+  const track = useCallback(() => {
+    const step = () => {
+      syncLabels()
+      frameRef.current = requestAnimationFrame(step)
+    }
+    frameRef.current = requestAnimationFrame(step)
+  }, [syncLabels])
+
+  const untrack = useCallback(() => {
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+    }
+    // One last read, so the labels land exactly where the canvas stopped.
+    syncLabels()
+  }, [syncLabels])
 
   useEffect(() => {
     let cancelled = false
@@ -57,14 +88,13 @@ export const Wheel3d = ({
       return
     }
 
+    const built = buildSlices()
+
     createSpinWheelDriver(face, {
-      slices: buildSlices(),
-      borderColor: resolveToken("--brand-900", "rgb(1, 18, 74)"),
-      lineColor: "rgba(255, 255, 255, 0.6)",
+      slices: built,
+      borderColor: resolveToken("--accent-800", "rgb(122, 59, 0)"),
+      lineColor: "rgba(122, 59, 0, 0.28)",
       reducedMotion,
-      // Every slice boundary the pointer crosses nudges the pointer. The engine
-      // reports the crossing, so the flicks land on the real boundaries rather
-      // than on a guessed keyframe schedule.
       onSliceChange: () => setFlick((n) => n + 1),
     })
       .then((driver) => {
@@ -73,13 +103,24 @@ export const Wheel3d = ({
           return
         }
         driverRef.current = driver
-        onReady({ spinTo: (sliceIndex) => driver.spinTo(sliceIndex) })
+        setSlices(built)
+        syncLabels()
+        onReady({
+          spinTo: async (sliceIndex) => {
+            track()
+            try {
+              await driver.spinTo(sliceIndex)
+            } finally {
+              untrack()
+            }
+          },
+        })
       })
       .catch(() => {
         if (cancelled) {
           return
         }
-        // ⚠️ The result is decided without the engine, so a failed load must not
+        // The result is decided without the engine, so a failed load must not
         // take the flow down with it: the caller is told there is no handle and
         // shows the outcome as text.
         setFailed(true)
@@ -88,6 +129,10 @@ export const Wheel3d = ({
 
     return () => {
       cancelled = true
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
       driverRef.current?.destroy()
       driverRef.current = null
     }
@@ -96,144 +141,176 @@ export const Wheel3d = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const sweep = slices.length > 0 ? 360 / slices.length : 0
+
   return (
-    <div className="flex flex-col items-center">
+    <div className="flex w-full flex-col items-center">
       <div
-        className="relative h-[300px] w-[300px] shrink-0 [--rim-radius:132px] md:h-[340px] md:w-[340px] md:[--rim-radius:150px]"
-        style={{ perspective: "900px" }}
+        className="relative mx-auto [--wheel-size:min(84vw,360px)] h-[var(--wheel-size)] w-[var(--wheel-size)]"
+        style={{ perspective: "1000px" }}
+        data-testid="demo-wheel-stage"
       >
-        {/* ⛔ `h-full` HERE TOO. Without it this wrapper has auto height, the rim
-            inside it resolves `h-full` against nothing, and the whole chain
-            collapses to zero — which is how the canvas ended up 0 px high even
-            after the stage was given a fixed box. Every link from the fixed
-            300 px stage down to the face must carry a definite height. */}
+        {/* Warm glow behind the disc. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-[14%] rounded-full"
+          style={{
+            background:
+              "radial-gradient(50% 50% at 50% 50%, rgba(254,130,4,0.42) 0%, rgba(254,130,4,0.14) 45%, rgba(254,130,4,0) 72%)",
+          }}
+        />
+
+        {/* ⛔ `h-full` on EVERY link down to the face. A percentage height
+            against an auto-height or aspect-ratio box is not a definite length,
+            and the canvas measured 0 px high while every unit test passed. */}
         <div
           className="relative h-full w-full"
           style={{
-            // 🔑 The tilt stays for reduced motion. A static 3D angle is not
-            // movement; dropping it only made the wheel look flatter for the
-            // people least able to tell what had changed. What reduced motion
-            // drops is the long turn and the pointer's per-slice flick.
+            // The tilt stays under reduced motion: a static 3D angle is not
+            // movement. What reduced motion drops is the long turn and the
+            // pointer's per-slice flick.
             transform: `rotateX(${TILT_DEGREES}deg)`,
             transformStyle: "preserve-3d",
           }}
         >
-          {/* Cast shadow: sits below the disc in 3D space, so the tilt makes it
-              read as the wheel standing off the page rather than a blur ring. */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-6 bottom-0 h-6 rounded-[50%]"
+            className="pointer-events-none absolute inset-x-[12%] bottom-[2%] h-[7%] rounded-[50%]"
             style={{
-              transform: "translateZ(-40px)",
+              transform: "translateZ(-50px)",
               background:
-                "radial-gradient(50% 50% at 50% 50%, rgba(1,18,74,0.35) 0%, rgba(1,18,74,0) 70%)",
+                "radial-gradient(50% 50% at 50% 50%, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0) 72%)",
             }}
           />
 
-          {/* Beveled rim. Two stacked gradients: a conic sweep for the metal
-              highlight, and an inset shadow pair for the bevel's lip. */}
+          {/* Bronze rim: a conic sweep for the metal, an inner lip, and a warm
+              outer bloom. uBid's accent scale, not anyone else's gold. */}
           <div
             className="relative h-full w-full rounded-full"
             style={{
               background:
-                "conic-gradient(from 210deg, rgb(var(--brand-700)) 0deg, rgb(var(--brand-400)) 70deg, rgb(var(--brand-800)) 150deg, rgb(var(--brand-500)) 240deg, rgb(var(--brand-800)) 310deg, rgb(var(--brand-700)) 360deg)",
+                "conic-gradient(from 200deg, rgb(var(--accent-800)) 0deg, rgb(var(--accent-300)) 48deg, rgb(var(--accent-100)) 86deg, rgb(var(--accent-600)) 150deg, rgb(var(--accent-800)) 206deg, rgb(var(--accent-300)) 268deg, rgb(var(--accent-700)) 318deg, rgb(var(--accent-800)) 360deg)",
               boxShadow:
-                "inset 0 2px 5px rgba(255,255,255,0.55), inset 0 -4px 8px rgba(1,18,74,0.65), 0 14px 28px rgba(1,18,74,0.28)",
+                "inset 0 3px 6px rgba(255,235,213,0.75), inset 0 -6px 12px rgba(74,36,0,0.8), 0 18px 40px rgba(0,0,0,0.5)",
             }}
           >
-            {/* Edge lights: evenly spaced bulbs on the rim. Decorative and
-                unrelated to the slices — they do not count, mark or point at
-                any prize. */}
+            {/* Rim lights. The radius must be a LENGTH: a percentage translate
+                resolves against the bulb's own box and stacks all twenty of
+                them at the centre. Decorative — they mark no prize. */}
             <div aria-hidden="true" className="absolute inset-0">
               {Array.from({ length: 20 }).map((_, i) => (
                 <span
                   key={i}
-                  className="absolute left-1/2 top-1/2 block h-[3.2%] w-[3.2%] rounded-full"
+                  className="absolute left-1/2 top-1/2 block h-[3.4%] w-[3.4%] rounded-full"
                   style={{
-                    background: "rgb(var(--accent-100))",
-                    boxShadow: "0 0 6px rgba(255,214,171,0.9)",
-                    // ⛔ NOT a percentage. `translateY(-46.5%)` resolves against
-                    // the bulb's own 3.2% box — about half a pixel — so all 20
-                    // sat in a heap at the centre, hidden behind the face, and
-                    // the rim looked bare. The radius has to be a length.
-                    transform: `translate(-50%, -50%) rotate(${(360 / 20) * i}deg) translateY(calc(var(--rim-radius) * -1))`,
+                    background: "rgb(var(--accent-25))",
+                    boxShadow:
+                      "0 0 7px rgba(255,235,213,0.95), 0 0 14px rgba(254,130,4,0.6)",
+                    transform: `translate(-50%, -50%) rotate(${(360 / 20) * i}deg) translateY(calc(var(--wheel-size) * -0.448))`,
                   }}
                 />
               ))}
             </div>
 
             {/* The engine's canvas. */}
-            {/* ⛔ ABSOLUTELY POSITIONED ON PURPOSE. It was `h-full w-full` inside
-                an `aspect-square` parent, and a percentage height against an
-                aspect-ratio-derived height is not a definite length: the box
-                measured 7×6 px, the engine sized its canvas to that, and the
-                wheel was invisible while every test still passed. Insets give
-                it a definite box that does not depend on its own content. */}
             <div
               ref={faceRef}
-              className="absolute inset-[22px] overflow-hidden rounded-full md:inset-[25px]"
+              className="absolute inset-[7.5%] overflow-hidden rounded-full"
               style={{
-                background: "rgb(var(--brand-25))",
-                boxShadow: "inset 0 3px 10px rgba(1,18,74,0.35)",
+                background: "rgb(var(--accent-25))",
+                boxShadow: "inset 0 4px 14px rgba(74,36,0,0.45)",
               }}
               data-testid="demo-wheel-face"
             />
 
-            {/* Gloss. A soft highlight across the upper-left of the disc, so
-                the face reads as curved glass rather than flat paint. Purely
-                decorative: it does not sit over any particular slice and moves
-                with the rim, not with the wheel. */}
+            {/* Upright labels. */}
             <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-[7%] rounded-full"
-              style={{
-                background:
-                  "radial-gradient(60% 50% at 32% 24%, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.12) 42%, rgba(255,255,255,0) 68%)",
-              }}
-            />
+              ref={labelLayerRef}
+              className="pointer-events-none absolute inset-[7.5%]"
+              style={{ ["--wheel-rot" as string]: "0deg" }}
+              data-testid="demo-wheel-labels"
+            >
+              {slices.map((slice, i) =>
+                slice.label ? (
+                  <span
+                    key={i}
+                    className="absolute left-1/2 top-1/2 block whitespace-nowrap font-bold leading-none"
+                    style={{
+                      color: slice.foreground,
+                      fontSize: "calc(var(--wheel-size) * 0.055)",
+                      textShadow: "0 1px 2px rgba(74,36,0,0.35)",
+                      transform: `translate(-50%, -50%) rotate(calc(var(--wheel-rot) + ${
+                        i * sweep + sweep / 2
+                      }deg)) translateY(calc(var(--wheel-size) * ${(-0.425 * LABEL_RADIUS).toFixed(4)})) rotate(calc(-1 * var(--wheel-rot) - ${
+                        i * sweep + sweep / 2
+                      }deg))`,
+                    }}
+                  >
+                    {slice.label}
+                  </span>
+                ) : null
+              )}
+            </div>
 
-            {/* Pointer. Inside the tilted space and lifted on the Z axis, so it
-                stands proud of the disc and tilts with it instead of floating
-                in front of the popup. Keyed on the flick counter: each slice
-                the engine reports crossing restarts the nudge. */}
+            {/* Teardrop pin at twelve o'clock, lifted out of the disc. */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute left-1/2 top-0"
-              style={{ transform: "translate(-50%, -34%) translateZ(26px)" }}
+              style={{
+                transform: "translate(-50%, -46%) translateZ(34px)",
+              }}
             >
               <div
                 key={flick}
                 className={reducedMotion ? "" : "ubid-wheel-pointer-flick"}
-                style={{
-                  width: 0,
-                  height: 0,
-                  borderLeft: "13px solid transparent",
-                  borderRight: "13px solid transparent",
-                  borderTop: "30px solid rgb(var(--accent-400))",
-                  filter: "drop-shadow(0 3px 4px rgba(1,18,74,0.55))",
-                  transformOrigin: "50% 12%",
-                }}
-              />
+                style={{ transformOrigin: "50% 18%" }}
+              >
+                <svg
+                  width="38"
+                  height="50"
+                  viewBox="0 0 38 50"
+                  style={{ filter: "drop-shadow(0 4px 6px rgba(0,0,0,0.55))" }}
+                >
+                  {/* A teardrop: round head, point at the bottom. Original
+                      uBid art — a circle fused to a triangle, in our accent. */}
+                  <path
+                    d="M19 50 C19 50 3 27 3 17 A16 16 0 1 1 35 17 C35 27 19 50 19 50 Z"
+                    fill="rgb(var(--accent-400))"
+                    stroke="rgb(var(--accent-800))"
+                    strokeWidth="2"
+                  />
+                  <circle cx="19" cy="16" r="6.5" fill="rgb(var(--accent-25))" />
+                </svg>
+              </div>
             </div>
 
-            {/* Hub cap. */}
+            {/* Gloss across the face. */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 h-[18%] w-[18%] -translate-x-1/2 -translate-y-1/2 rounded-full"
+              className="pointer-events-none absolute inset-[7.5%] rounded-full"
               style={{
                 background:
-                  "radial-gradient(circle at 35% 30%, rgb(var(--neutral-0)) 0%, rgb(var(--brand-200)) 55%, rgb(var(--brand-600)) 100%)",
+                  "radial-gradient(62% 52% at 30% 22%, rgba(255,255,255,0.5) 0%, rgba(255,255,255,0.14) 44%, rgba(255,255,255,0) 70%)",
+              }}
+            />
+
+            {/* Glossy hub. */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 top-1/2 h-[20%] w-[20%] -translate-x-1/2 -translate-y-1/2 rounded-full"
+              style={{
+                background:
+                  "radial-gradient(circle at 34% 28%, rgb(var(--neutral-0)) 0%, rgb(var(--accent-200)) 48%, rgb(var(--accent-600)) 100%)",
                 boxShadow:
-                  "0 2px 6px rgba(1,18,74,0.45), inset 0 -2px 4px rgba(1,18,74,0.35)",
+                  "0 4px 10px rgba(0,0,0,0.5), inset 0 -3px 6px rgba(74,36,0,0.5)",
               }}
             />
           </div>
         </div>
-
       </div>
 
       {failed ? (
-        <p className="label-md mt-3 text-secondary" role="status">
+        <p className="label-md mt-3 text-center text-white/80" role="status">
           The wheel could not be drawn, so the result is shown as text below.
         </p>
       ) : null}
