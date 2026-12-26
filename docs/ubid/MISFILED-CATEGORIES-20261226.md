@@ -240,7 +240,7 @@ paths, emits the right events and leaves an audit trail. **Direct SQL edits to
 Connection:
 
 ```
-psql "postgres://mercur:<password>@localhost:5432/mercur"
+PGPASSWORD="$(cat ~/.mercur_dbpass)" psql -h localhost -U mercur -d mercur
 ```
 
 **Published product count:**
