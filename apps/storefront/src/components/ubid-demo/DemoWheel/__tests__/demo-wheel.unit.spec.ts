@@ -8,14 +8,19 @@
  */
 
 import {
-  angleForPrize,
+  assertLayoutMatchesOdds,
   assertPublishable,
   chancePercent,
   DEMO_BONUS_PRIZES,
   DEMO_PRIZES,
   PPM,
+  DEMO_BONUS_SLICES,
+  DEMO_SLICES,
   prizeForRoll,
+  prizeIndexForRoll,
   roll,
+  SLICE_COUNT,
+  sliceIndexForPrize,
   rollFrom,
   ROLL_LIMIT,
 } from "../odds"
@@ -164,6 +169,64 @@ describe("the wheel never reaches the network", () => {
     spy.mockRestore()
   })
 
+  it("no file in the demo wheel, nor the engine it loads, can reach the network", () => {
+    /**
+     * Widened deliberately when a third-party engine entered the path. The
+     * preview's one promise is that nothing leaves the browser, and that is now
+     * a promise about `spin-wheel`'s code as well as ours. Checked against what
+     * is installed, not against what the registry said at review time.
+     */
+    const fs = require("fs")
+    const path = require("path")
+
+    const scan = (dir: string): string[] =>
+      fs
+        .readdirSync(dir, { withFileTypes: true })
+        .flatMap((entry: { name: string; isDirectory: () => boolean }) =>
+          entry.isDirectory()
+            ? entry.name === "__tests__"
+              ? []
+              : scan(path.join(dir, entry.name))
+            : /\.(ts|tsx|js|mjs)$/.test(entry.name)
+              ? [path.join(dir, entry.name)]
+              : []
+        )
+
+    // __tests__ -> DemoWheel -> ubid-demo -> components -> src -> storefront
+    const engineRoot = path.join(
+      __dirname,
+      "../../../../../node_modules/spin-wheel"
+    )
+    const files = [
+      ...scan(path.join(__dirname, "..")),
+      ...(fs.existsSync(path.join(engineRoot, "src"))
+        ? scan(path.join(engineRoot, "src"))
+        : []),
+      ...(fs.existsSync(path.join(engineRoot, "dist"))
+        ? scan(path.join(engineRoot, "dist"))
+        : []),
+    ]
+
+    // The engine must actually be installed, or this test proves nothing.
+    expect(files.some((f) => f.includes("node_modules/spin-wheel"))).toBe(true)
+
+    const forbidden =
+      /\b(fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|importScripts)\s*\(/
+
+    for (const file of files) {
+      const src: string = fs.readFileSync(file, "utf8")
+      // Strip comments: spin-wheel's source cites URLs in them.
+      const code = src
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "")
+      expect({ file, hit: forbidden.test(code) }).toEqual({ file, hit: false })
+      expect({ file, hit: /https?:\/\//.test(code) }).toEqual({
+        file,
+        hit: false,
+      })
+    }
+  })
+
   it("the odds module imports nothing that could", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const src = require("fs").readFileSync(
@@ -175,20 +238,126 @@ describe("the wheel never reaches the network", () => {
   })
 })
 
-describe("angleForPrize", () => {
-  it("points at the centre of the drawn prize's own arc", () => {
-    // Nothing is the first 180°, so its centre is 90°.
-    expect(angleForPrize(DEMO_PRIZES, DEMO_PRIZES[0])).toBeCloseTo(90, 6)
-    // PHP 5 spans 180°..288°, centre 234°.
-    expect(angleForPrize(DEMO_PRIZES, DEMO_PRIZES[1])).toBeCloseTo(234, 6)
-    // PHP 50 is the last 18°, centre 351°.
-    expect(angleForPrize(DEMO_PRIZES, DEMO_PRIZES[3])).toBeCloseTo(351, 6)
+describe("the wheel face: 20 equal slices", () => {
+  it("gives each prize exactly the share of slices its odds claim", () => {
+    // The guard is the test. If these ever diverge it throws, naming both.
+    expect(() => assertLayoutMatchesOdds(DEMO_PRIZES, DEMO_SLICES)).not.toThrow()
+    expect(() =>
+      assertLayoutMatchesOdds(DEMO_BONUS_PRIZES, DEMO_BONUS_SLICES)
+    ).not.toThrow()
   })
 
-  it("gives each prize an arc proportional to its chance", () => {
-    const spans = DEMO_PRIZES.map((p) => (p.weight_ppm / PPM) * 360)
-    expect(spans.reduce((a, b) => a + b, 0)).toBeCloseTo(360, 6)
-    // The visual and the table must agree: half the disc for a 50% outcome.
-    expect(spans[0]).toBeCloseTo(180, 6)
+  it("lays the first wheel out as 10 / 6 / 3 / 1 of 20", () => {
+    expect(DEMO_SLICES).toHaveLength(SLICE_COUNT)
+    const counts = DEMO_PRIZES.map(
+      (_, i) => DEMO_SLICES.filter((s) => s === i).length
+    )
+    expect(counts).toEqual([10, 6, 3, 1])
+  })
+
+  it("lays the bonus wheel out as 14 / 5 / 1 of 20", () => {
+    expect(DEMO_BONUS_SLICES).toHaveLength(SLICE_COUNT)
+    const counts = DEMO_BONUS_PRIZES.map(
+      (_, i) => DEMO_BONUS_SLICES.filter((s) => s === i).length
+    )
+    expect(counts).toEqual([14, 5, 1])
+  })
+
+  it("refuses a face that shows a prize more often than it pays it", () => {
+    // Give PHP 50 a second slice by taking one from "no prize". Both counts
+    // move, and the guard names the first prize whose picture stopped matching
+    // its odds — "no prize" now covers 9/20 while publishing 50%.
+    const cheated = [...DEMO_SLICES]
+    cheated[0] = 3
+    expect(() => assertLayoutMatchesOdds(DEMO_PRIZES, cheated)).toThrow(
+      /"DEMO · No prize this time" publishes 50% but occupies 9\/20 slices \(45%\)/
+    )
+
+    // And the overpaid prize is caught on its own when nothing else moves:
+    // a 21st slice carrying PHP 50 makes it 2 slices of a 21-slice face.
+    expect(() =>
+      assertLayoutMatchesOdds(DEMO_PRIZES, [...DEMO_SLICES, 3])
+    ).toThrow(/21 slices, not 20/)
+  })
+
+  it("refuses a face with the wrong number of slices", () => {
+    expect(() =>
+      assertLayoutMatchesOdds(DEMO_PRIZES, DEMO_SLICES.slice(0, 19))
+    ).toThrow(/19 slices, not 20/)
+  })
+
+  it("refuses a slice pointing at a prize that does not exist", () => {
+    const broken = [...DEMO_SLICES]
+    broken[4] = 9
+    expect(() => assertLayoutMatchesOdds(DEMO_PRIZES, broken)).toThrow(
+      /prize 9, which does not exist/
+    )
+  })
+})
+
+describe("landing on the drawn prize", () => {
+  it("only ever returns a slice that carries the drawn prize", () => {
+    DEMO_PRIZES.forEach((_, prizeIndex) => {
+      for (let pick = 0; pick < 40; pick++) {
+        const slice = sliceIndexForPrize(
+          DEMO_PRIZES,
+          DEMO_SLICES,
+          prizeIndex,
+          pick
+        )
+        expect(DEMO_SLICES[slice]).toBe(prizeIndex)
+      }
+    })
+  })
+
+  it("reaches every one of a prize's slices, so it does not always stop in one spot", () => {
+    const reached = new Set<number>()
+    for (let pick = 0; pick < 40; pick++) {
+      reached.add(sliceIndexForPrize(DEMO_PRIZES, DEMO_SLICES, 1, pick))
+    }
+    // PHP 5 has six slices; all six must be reachable.
+    expect(reached.size).toBe(6)
+  })
+
+  it("maps a roll to the same prize whether read as an index or an object", () => {
+    for (const r of [0, 499_999, 500_000, 799_999, 800_000, 949_999, 950_000, 999_999]) {
+      const byIndex = DEMO_PRIZES[prizeIndexForRoll(DEMO_PRIZES, r)]
+      expect(byIndex).toBe(prizeForRoll(DEMO_PRIZES, r))
+    }
+  })
+
+  it("refuses a prize that has no slice at all", () => {
+    // A fifth prize nobody put on the face: the wheel cannot land on it, and
+    // saying so is better than silently landing somewhere else.
+    expect(() => sliceIndexForPrize(DEMO_PRIZES, DEMO_SLICES, 4, 0)).toThrow()
+  })
+
+  it("refuses a negative or fractional slice pick", () => {
+    expect(() => sliceIndexForPrize(DEMO_PRIZES, DEMO_SLICES, 0, -1)).toThrow(
+      /not a non-negative integer/
+    )
+    expect(() => sliceIndexForPrize(DEMO_PRIZES, DEMO_SLICES, 0, 1.5)).toThrow(
+      /not a non-negative integer/
+    )
+  })
+})
+
+describe("the spin itself cannot change the outcome", () => {
+  it("eases to exactly 1 and never past it", async () => {
+    const { easeOutHeavy } = await import("../driver")
+    expect(easeOutHeavy(0)).toBe(0)
+    expect(easeOutHeavy(1)).toBe(1)
+    for (let n = 0; n <= 1.0001; n += 0.01) {
+      // Overshooting would carry the pointer past the decided slice and back,
+      // showing the wrong prize for a frame.
+      expect(easeOutHeavy(Math.min(n, 1))).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it("starts fast and ends slow, not the other way round", async () => {
+    const { easeOutHeavy } = await import("../driver")
+    const firstTenth = easeOutHeavy(0.1) - easeOutHeavy(0)
+    const lastTenth = easeOutHeavy(1) - easeOutHeavy(0.9)
+    expect(firstTenth).toBeGreaterThan(lastTenth)
   })
 })

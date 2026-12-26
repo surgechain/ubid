@@ -151,3 +151,29 @@ button:disabled svg path {
 .no-arrows-number-input {
   -moz-appearance: textfield;
 }
+
+/* The demo wheel's pointer nudge. Restarted by a React key on every slice the
+   engine reports crossing, so the flicks follow the real boundaries and slow
+   down with the wheel instead of running to a fixed schedule.
+   Delete with the demo wheel (see FIX_BEFORE_LAUNCH.md). */
+@keyframes ubid-wheel-pointer-flick {
+  0% {
+    transform: rotate(0deg);
+  }
+  35% {
+    transform: rotate(13deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.ubid-wheel-pointer-flick {
+  animation: ubid-wheel-pointer-flick 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ubid-wheel-pointer-flick {
+    animation: none;
+  }
+}

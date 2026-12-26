@@ -1,210 +1,181 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { Button } from "@/components/atoms"
 
+import type { DemoWheelSlice } from "./driver"
 import {
-  angleForPrize,
   chancePercent,
-  DEMO_BONUS_PRIZES,
   DEMO_PRIZES,
-  prizeForRoll,
+  DEMO_SLICES,
+  prizeIndexForRoll,
   roll,
+  sliceIndexForPrize,
   type DemoPrize,
 } from "./odds"
-import { Wheel } from "./Wheel"
+import { Wheel3d, type Wheel3dHandle } from "./Wheel3d"
 
 /**
- * The welcome wheel, as a DEMO PREVIEW.
+ * The welcome wheel, as a DEMO PREVIEW. Stage 1: one wheel.
  *
  * ⛔ NOTHING HERE IS REAL AND THE SCREEN SAYS SO. No request is made, no spin is
- * recorded, no ledger is written, no credit exists. The result card carries
- * "DEMO ONLY — no credit paid" as a heading-weight line, not small print, and
- * every prize label is prefixed DEMO.
+ * recorded, no ledger is written, no credit exists. The popup's header carries
+ * "Demo only — no credit paid" at every stage, and every prize label is
+ * prefixed DEMO.
  *
  * ⛔ WHAT THIS DELIBERATELY DOES NOT DO, having been asked to look like the
  * well-known version of this flow: no countdown (nothing here expires, so a
  * timer would be a lie), no "only you" or "1 of 3 left", no credit score, no
- * "guaranteed", no near miss, and no third spin dangled after the second. The
- * bonus round is one extra, offered once, with its own odds shown BEFORE it is
- * accepted and a decline that is as easy to click as the accept.
+ * "guaranteed", and no near miss — the pointer's resting place is never read,
+ * so nothing can be arranged to stop just short of a prize.
  *
- * 🔑 The draw happens first and the wheel then turns to the answer. Reversing
- * that — letting the animation settle somewhere and reading the prize off the
- * angle — would move the decision into the browser's rendering.
+ * 🔑 THE DRAW HAPPENS FIRST, then the wheel turns to the answer. Reversing that
+ * — letting the animation settle and reading the prize off the angle — would
+ * move the decision into the browser's rendering.
+ *
+ * 🚧 The bonus second wheel and the confetti are stage 2. The bonus needs the
+ * driver re-mounted with the second table, which is not a change to make in a
+ * hurry on a surface that is already deployed.
  */
 
-type Stage = "idle" | "spinning" | "result" | "bonus_offer" | "bonus_spinning" | "bonus_result"
+type Stage = "idle" | "spinning" | "result"
 
-const SPIN_MS = 2400
+/** uBid's own palette, from the site's tokens. One tone per prize: two prizes
+ *  that pay the same must never be coloured differently, and two that pay
+ *  differently must never share a tone. */
+const SLICE_STYLE: { background: string; foreground: string }[] = [
+  { background: "rgb(var(--brand-50))", foreground: "rgb(var(--brand-900))" },
+  { background: "rgb(var(--accent-300))", foreground: "rgb(var(--accent-900))" },
+  { background: "rgb(var(--accent-500))", foreground: "rgb(var(--neutral-0))" },
+  { background: "rgb(var(--brand-600))", foreground: "rgb(var(--neutral-0))" },
+]
 
-const Label = () => (
-  <p
-    className="label-sm font-semibold uppercase tracking-[0.18em] text-negative"
-    data-testid="demo-wheel-label"
-  >
-    Demo only — no credit paid
-  </p>
-)
+/** Short labels for the face. The full label is always shown in the odds list
+ *  and on the result, so the face never has to carry the whole sentence. */
+const FACE_LABEL = ["—", "₱5", "₱20", "₱50"]
 
-const Result = ({ prize, bonus }: { prize: DemoPrize; bonus: boolean }) => (
-  <div
-    className="rounded-sm border bg-component p-5"
-    data-testid={bonus ? "demo-wheel-bonus-result" : "demo-wheel-result"}
-    data-prize-type={prize.prize_type}
-    aria-live="polite"
-  >
-    <Label />
-    <h3 className="heading-sm mt-2 text-primary">{prize.label}</h3>
-    <p className="label-md mt-2 text-secondary">
-      {prize.prize_type === "NOTHING"
-        ? "That was the outcome drawn."
-        : "In the live wheel this would be paid into your uBid credit. In this preview nothing is paid and nothing is recorded."}
-    </p>
-  </div>
-)
+const buildSlices = (): DemoWheelSlice[] =>
+  DEMO_SLICES.map((prizeIndex) => ({
+    label: FACE_LABEL[prizeIndex],
+    background: SLICE_STYLE[prizeIndex].background,
+    foreground: SLICE_STYLE[prizeIndex].foreground,
+  }))
 
-/** The published table, as a plain list. Shown before any spin, and after. */
-const Odds = ({ prizes, title }: { prizes: DemoPrize[]; title: string }) => (
+const Odds = ({ prizes }: { prizes: DemoPrize[] }) => (
   <div className="mt-4" data-testid="demo-wheel-odds">
-    <p className="label-sm mb-1 font-semibold text-secondary">{title}</p>
-    <p className="label-sm text-secondary">
-      {prizes.map((p) => `${p.label} ${chancePercent(p)}%`).join(" · ")}
+    <p className="label-sm mb-1 font-semibold text-secondary">
+      Published odds
     </p>
+    <ul className="label-sm text-secondary">
+      {prizes.map((p) => (
+        <li key={p.label} className="flex justify-between gap-4">
+          <span>{p.label}</span>
+          <span className="tabular-nums">{chancePercent(p)}%</span>
+        </li>
+      ))}
+    </ul>
   </div>
 )
 
 export const DemoWheel = () => {
   const [stage, setStage] = useState<Stage>("idle")
   const [prize, setPrize] = useState<DemoPrize | null>(null)
-  const [bonusPrize, setBonusPrize] = useState<DemoPrize | null>(null)
-  const [rotation, setRotation] = useState(0)
   const [reduced, setReduced] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [engineReady, setEngineReady] = useState(false)
+  const handleRef = useRef<Wheel3dHandle | null>(null)
+  const slicesRef = useRef<DemoWheelSlice[]>(buildSlices())
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
     setReduced(mq.matches)
-    const onChange = (e: MediaQueryListEvent) => setReduced(e.matches)
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
     mq.addEventListener("change", onChange)
-    return () => {
-      mq.removeEventListener("change", onChange)
-      if (timer.current) clearTimeout(timer.current)
-    }
+    return () => mq.removeEventListener("change", onChange)
   }, [])
 
-  const run = (
-    prizes: DemoPrize[],
-    spinningStage: Stage,
-    resultStage: Stage,
-    keep: (p: DemoPrize) => void
-  ) => {
-    // Decide first, from the table, with a rejection-sampled CSPRNG roll.
-    const drawn = prizeForRoll(prizes, roll())
-    keep(drawn)
+  const onReady = useCallback((handle: Wheel3dHandle | null) => {
+    handleRef.current = handle
+    // Ready either way: a null handle means the engine failed to load, and the
+    // button must still work because the result does not depend on it.
+    setEngineReady(true)
+  }, [])
 
-    // Then point the wheel at the decision. Four extra turns are decoration on
-    // top of an answer that is already fixed.
-    const target = angleForPrize(prizes, drawn)
-    setRotation((r) => r + 360 * 4 + ((target - (r % 360)) + 360) % 360)
-
-    if (reduced) {
-      // No motion, no wait: the same result, shown at once. A reduced-motion
-      // visitor must not be made to sit through a delay that only existed to
-      // carry an animation.
-      setStage(resultStage)
+  const spin = useCallback(async () => {
+    if (stage !== "idle") {
       return
     }
-    setStage(spinningStage)
-    timer.current = setTimeout(() => setStage(resultStage), SPIN_MS)
-  }
 
-  const spin = () => run(DEMO_PRIZES, "spinning", "result", setPrize)
-  const spinBonus = () =>
-    run(DEMO_BONUS_PRIZES, "bonus_spinning", "bonus_result", setBonusPrize)
+    // 1. Decide, from the published table, with a rejection-sampled CSPRNG roll.
+    const prizeIndex = prizeIndexForRoll(DEMO_PRIZES, roll())
+    const drawn = DEMO_PRIZES[prizeIndex]
 
-  const onBonusWheel = stage === "bonus_offer" || stage === "bonus_spinning" || stage === "bonus_result"
-  const busy = stage === "spinning" || stage === "bonus_spinning"
+    // 2. Pick which of that prize's identical slices to stop at, so it does not
+    //    always halt in the same spot. This cannot change the outcome.
+    const sliceIndex = sliceIndexForPrize(
+      DEMO_PRIZES,
+      DEMO_SLICES,
+      prizeIndex,
+      roll()
+    )
+
+    setPrize(drawn)
+    setStage("spinning")
+
+    // 3. Only now does the wheel move, and only to where the answer already is.
+    await handleRef.current?.spinTo(sliceIndex)
+    setStage("result")
+  }, [stage])
 
   return (
-    <div className="flex flex-col items-start gap-5 md:flex-row md:items-center" data-testid="demo-wheel">
-      <Wheel
-        prizes={onBonusWheel ? DEMO_BONUS_PRIZES : DEMO_PRIZES}
-        rotation={rotation}
-        animate={!reduced}
+    <div className="flex flex-col items-center" data-testid="demo-wheel">
+      <Wheel3d
+        slices={slicesRef.current}
+        reducedMotion={reduced}
+        onReady={onReady}
       />
 
-      <div className="min-w-0 flex-1">
+      <div className="mt-5 w-full">
         {stage === "idle" ? (
           <>
-            <Label />
             <Button
               onClick={spin}
               size="large"
-              className="mt-3 uppercase"
+              className="w-full uppercase"
+              disabled={!engineReady}
               data-testid="demo-wheel-spin"
             >
-              Spin
+              {engineReady ? "Spin" : "Loading the wheel…"}
             </Button>
-            <Odds prizes={DEMO_PRIZES} title="Odds" />
+            <Odds prizes={DEMO_PRIZES} />
           </>
         ) : null}
 
-        {busy ? (
-          <p className="label-md text-secondary" aria-live="polite" data-testid="demo-wheel-pending">
-            Drawing&hellip;
+        {stage === "spinning" ? (
+          <p
+            className="label-md text-center text-secondary"
+            aria-live="polite"
+            data-testid="demo-wheel-pending"
+          >
+            Spinning&hellip;
           </p>
         ) : null}
 
         {stage === "result" && prize ? (
-          <>
-            <Result prize={prize} bonus={false} />
-            <div className="mt-4 rounded-sm border bg-component p-5">
-              <h4 className="label-md mb-1 font-semibold text-primary">
-                One more spin, if you want it
-              </h4>
-              <p className="label-sm text-secondary">
-                A second wheel with different prizes and a lower chance of
-                winning than the first. Nothing is paid either way.
-              </p>
-              <Odds prizes={DEMO_BONUS_PRIZES} title="Odds on the second wheel" />
-              {/* Decline is a real option, styled as one — not a grey line of
-                  text under a bright button. */}
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                <Button
-                  onClick={() => {
-                    setStage("bonus_offer")
-                    spinBonus()
-                  }}
-                  size="large"
-                  className="uppercase"
-                  data-testid="demo-wheel-bonus-accept"
-                >
-                  Spin again
-                </Button>
-                <Button
-                  onClick={() => setStage("idle")}
-                  variant="tonal"
-                  size="large"
-                  className="uppercase"
-                  data-testid="demo-wheel-bonus-decline"
-                >
-                  No thanks
-                </Button>
-              </div>
-            </div>
-          </>
-        ) : null}
-
-        {stage === "bonus_result" && bonusPrize ? (
-          <>
-            <Result prize={bonusPrize} bonus />
-            <p className="label-sm mt-3 text-secondary">
-              That is the end of the preview. There is no third wheel.
+          <div
+            className="rounded-sm border bg-component p-4 text-center"
+            data-testid="demo-wheel-result"
+            data-prize-type={prize.prize_type}
+            aria-live="polite"
+          >
+            <h3 className="heading-sm text-primary">{prize.label}</h3>
+            <p className="label-sm mt-2 text-secondary">
+              {prize.prize_type === "NOTHING"
+                ? "That is the outcome that was drawn."
+                : "In the live wheel this would be paid into your uBid credit. In this preview nothing is paid and nothing is recorded."}
             </p>
-            <Odds prizes={DEMO_BONUS_PRIZES} title="Odds on the second wheel" />
-          </>
+            <Odds prizes={DEMO_PRIZES} />
+          </div>
         ) : null}
       </div>
     </div>
