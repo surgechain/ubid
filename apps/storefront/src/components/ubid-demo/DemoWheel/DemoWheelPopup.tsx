@@ -137,9 +137,15 @@ export const DemoWheelPopup = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="ubid-demo-wheel-popup-title"
-        className="relative z-10 w-full max-w-[420px] overflow-hidden rounded-sm bg-primary shadow-lg md:max-w-[760px]"
+        /* ⛔ BOUNDED HEIGHT, SCROLLING BODY. Body scroll is locked while this
+           is open, so anything taller than the viewport would be unreachable
+           rather than merely off screen: at 390 px the result plus the bonus
+           offer is about 1700 px tall, and "No thanks" fell off the bottom
+           with no way to get to it. The header and footer stay put so the
+           demo label is on screen at every scroll position. */
+        className="relative z-10 flex max-h-[92dvh] w-full max-w-[420px] flex-col overflow-hidden rounded-sm bg-primary shadow-lg md:max-w-[760px]"
       >
-        <div className="flex items-start justify-between gap-4 border-b px-4 py-3">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b px-4 py-3">
           <div>
             <h2
               id="ubid-demo-wheel-popup-title"
@@ -163,9 +169,9 @@ export const DemoWheelPopup = ({
           </button>
         </div>
 
-        <div className="px-4 py-5">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5">{children}</div>
 
-        <div className="border-t px-4 py-3">
+        <div className="shrink-0 border-t px-4 py-3">
           <Button variant="tonal" className="w-full" onClick={close}>
             No thanks
           </Button>

@@ -5,3 +5,5 @@ RESTART mercur-storefront — 2026-12-26 04:01 UTC — reason: demo wheel canvas
 RESTART mercur-storefront — 2026-12-26 04:04 UTC — reason: demo wheel canvas still 0px high (tilt wrapper had auto height). Storefront only.
 RESTART mercur-storefront — 2026-12-26 04:09 UTC — reason: edge lights were stacked at the centre (percentage translate), pointer reattached to the rim, landing instrumentation. Storefront only.
 RESTART mercur-storefront — 2026-12-26 04:13 UTC — reason: keep the static 3D tilt under prefers-reduced-motion. Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:20 UTC — reason: stage 2, bonus second wheel and confetti. Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:24 UTC — reason: popup taller than the phone viewport with body scroll locked; bounded height + scrolling body. Storefront only.
