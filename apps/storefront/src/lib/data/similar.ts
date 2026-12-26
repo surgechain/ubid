@@ -26,8 +26,12 @@ import { listProducts } from './products';
 const SIMILAR_PRODUCT_FIELDS =
   '*variants.calculated_price,+variants.inventory_quantity,+variants.manage_inventory,*categories,*tags,+type_id,+collection_id';
 
-/** How much of a wide ring to pull. Rings are cut to SIMILAR_MAX afterwards. */
-const CANDIDATE_LIMIT = 100;
+/**
+ * Rows to pull for one ring. Rings are fetched tightest-first and the rail
+ * stops as soon as it is full, so this only has to cover a single ring's worth
+ * of candidates, not a whole department.
+ */
+const RING_FETCH_LIMIT = 36
 
 /**
  * Every category, flat. There are a few dozen, the response is cached, and
@@ -134,33 +138,40 @@ export const listSimilarProducts = async ({
   const rings = categoryLadder(productCategoryIds, byId);
   if (!rings.length) return { ...empty, trail };
 
-  // The last ring contains every id in the earlier ones, so one request covers
-  // all of them; the rings are then rebuilt locally from each product's own
-  // categories. One round trip instead of one per level.
-  const widestRing = rings[rings.length - 1];
+  const currentCandidate = toCandidate(product);
+  const byProductId = new Map<string, HttpTypes.StoreProduct>();
+  const ringed: SimilarCandidate[][] = [];
+  let selected: SimilarCandidate[] = [];
 
-  const { response } = await listProducts({
-    countryCode,
-    category_id: widestRing,
-    queryParams: {
-      limit: CANDIDATE_LIMIT,
-      fields: SIMILAR_PRODUCT_FIELDS,
-    } as never,
-  }).catch(() => ({ response: { products: [] as HttpTypes.StoreProduct[], count: 0 } }));
+  // Fetch ring by ring, tightest first, and stop as soon as the rail is full.
+  //
+  // One request for the widest ring would be fewer round trips, but it caps
+  // how many rows come back, and the API returns an arbitrary page of a large
+  // department. A tight ring whose products fell outside that page would
+  // silently vanish from the rail with nothing logged. Fetching each ring
+  // separately means a ring is only ever truncated once it alone has more
+  // candidates than the rail can show, which costs nothing.
+  for (const ringIds of rings) {
+    const { response } = await listProducts({
+      countryCode,
+      category_id: ringIds,
+      queryParams: {
+        limit: RING_FETCH_LIMIT,
+        fields: SIMILAR_PRODUCT_FIELDS,
+      } as never,
+    }).catch(() => ({
+      response: { products: [] as HttpTypes.StoreProduct[], count: 0 },
+    }));
 
-  const fetched = response.products ?? [];
-  const byProductId = new Map(fetched.map((p) => [p.id, p]));
+    for (const fetched of response.products ?? []) {
+      byProductId.set(fetched.id, fetched);
+    }
 
-  const ringed = rings.map((ringIds) => {
-    const ringSet = new Set(ringIds);
-    return fetched
-      .filter((candidate) =>
-        (candidate.categories ?? []).some((category) => ringSet.has(category.id))
-      )
-      .map(toCandidate);
-  });
+    ringed.push((response.products ?? []).map(toCandidate));
+    selected = selectSimilar(currentCandidate, ringed, { max });
 
-  const selected = selectSimilar(toCandidate(product), ringed, { max });
+    if (selected.length >= max) break;
+  }
 
   return {
     products: selected

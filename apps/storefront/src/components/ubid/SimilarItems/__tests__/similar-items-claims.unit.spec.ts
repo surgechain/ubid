@@ -41,11 +41,7 @@ describe("SimilarItems makes no claim the data cannot support", () => {
 
     // Only what a visitor can read: comments explain these very rules and name
     // the phrases they forbid, so checking them would fail on its own docs.
-    const visible = src
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/^\s*\/\/.*$/gm, "")
-      .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
-      .replace(/className=(\{`[\s\S]*?`\}|"[^"]*")/g, "")
+    const visible = visibleText(src)
 
     for (const [pattern, what] of forbidden) {
       expect({ file, claim: what, present: pattern.test(visible) }).toEqual({
@@ -56,9 +52,39 @@ describe("SimilarItems makes no claim the data cannot support", () => {
     }
   })
 
-  it("would catch an urgency line if one were added", () => {
-    // Proves the stripping above has not made the check vacuous.
-    const sample = `<p>Selling fast - only 2 left</p>`
-    expect(forbidden.some(([pattern]) => pattern.test(sample))).toBe(true)
+  // The stripping and the matching, as one function, so the non-vacuity test
+  // below exercises the same path the real check does. Widening the strip
+  // regexes to swallow the whole file would make that test fail.
+  const visibleText = (src: string) =>
+    src
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "")
+      .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+      .replace(/className=(\{`[\s\S]*?`\}|"[^"]*")/g, "")
+
+  it("would catch an urgency line added to a real component", () => {
+    // Runs through the same stripping the check uses, so it proves the
+    // pipeline still lets visible copy through — not merely that the regexes
+    // match a bare string.
+    const tampered = `
+      export const X = () => (
+        // selling fast would be a lie here
+        <section className="selling fast">
+          <p>Selling fast - only 2 left</p>
+        </section>
+      )`
+    const visible = visibleText(tampered)
+    expect(visible).toContain("Selling fast")
+    expect(forbidden.some(([pattern]) => pattern.test(visible))).toBe(true)
+  })
+
+  it("does not fire on wording that only appears in a comment or a class", () => {
+    const benign = `
+      export const Y = () => (
+        // deliberately avoids "selling fast" claims
+        <section className="is-popular-grid"><p>Similar items</p></section>
+      )`
+    const visible = visibleText(benign)
+    for (const [pattern] of forbidden) expect(pattern.test(visible)).toBe(false)
   })
 })

@@ -47,7 +47,6 @@ export type SimilarCandidate = {
   purchasable: boolean
 }
 
-export const SIMILAR_MIN = 8
 export const SIMILAR_MAX = 12
 
 /**
@@ -102,12 +101,6 @@ export const subtreeIds = (
 }
 
 /**
- * Widening rings of category ids, tightest first: the product's own category,
- * then its parent's whole subtree, then its grandparent's, up to the root.
- * Each ring is a superset of the one before it; `selectSimilar` dedupes, so a
- * product already taken by a tighter ring is never shown twice.
- */
-/**
  * A product can sit in several categories. The deepest is the most specific
  * statement about what the product is, so it anchors both the widening rings
  * and the "See more in ..." link — the same choice in both places, or the
@@ -127,6 +120,27 @@ export const anchorCategoryId = (
     .sort((a, b) => b.depth - a.depth || a.id.localeCompare(b.id))[0].id
 }
 
+/**
+ * Widening rings of category ids, tightest first: the anchor category's own
+ * subtree, then its parent's, then its grandparent's, up to the root.
+ *
+ * Ring 0 is the anchor's *subtree*, not the raw ids the product carries. That
+ * distinction is the whole point. Products here are routinely filed under a
+ * leaf and a root at once — 25 of 180 are `[Fashion, Women's Fashion]` — so
+ * using the raw ids would make ring 0 "everything in Fashion" the moment a
+ * product picked up a department tag, which is exactly the whole-shop rail
+ * this replaces. Using the subtree also gives a product filed at a non-leaf
+ * node (`Sneakers`) a tight ring of its own instead of jumping straight to
+ * its parent's.
+ *
+ * Each ancestor ring contains the one before it; `selectSimilar` dedupes, so a
+ * product already taken by a tighter ring is never shown twice.
+ *
+ * A category from a different tree entirely cannot appear in the anchor's
+ * chain, so its subtree is added as its own ring just after the anchor's.
+ * Without that it would be dropped silently, even though the product says it
+ * belongs there.
+ */
 export const categoryLadder = (
   productCategoryIds: string[],
   byId: Map<string, CategoryNode>
@@ -134,12 +148,22 @@ export const categoryLadder = (
   if (!productCategoryIds.length) return []
 
   const anchorId = anchorCategoryId(productCategoryIds, byId)
-  if (!anchorId) return [productCategoryIds]
+  if (!anchorId) return [[...new Set(productCategoryIds)]]
 
-  const rings: string[][] = [[...new Set(productCategoryIds)]]
-  for (const ancestor of ancestorChain(anchorId, byId).slice(1)) {
-    rings.push(subtreeIds(ancestor.id, byId))
-  }
+  const rings = ancestorChain(anchorId, byId).map((node) =>
+    subtreeIds(node.id, byId)
+  )
+
+  const covered = new Set(rings.flat())
+  const elsewhere = [
+    ...new Set(
+      productCategoryIds
+        .filter((id) => !covered.has(id))
+        .flatMap((id) => (byId.has(id) ? subtreeIds(id, byId) : [id]))
+    ),
+  ]
+
+  if (elsewhere.length) rings.splice(1, 0, elsewhere)
 
   return rings
 }
@@ -217,14 +241,20 @@ export const selectSimilar = (
   for (const ring of rings) {
     if (picked.length >= max) break
 
+    // Dedupe within the ring as well as against earlier rings, but do not mark
+    // anything taken yet: only what is actually pushed below may be marked, or
+    // a candidate dropped for lack of room here would be barred from every
+    // later ring and vanish from the rail entirely.
+    const seenInRing = new Set<string>()
     const eligible = ring.filter((candidate) => {
       if (!candidate.purchasable) return false
-      if (takenIds.has(candidate.id)) return false
+      if (takenIds.has(candidate.id) || seenInRing.has(candidate.id)) return false
       // Two rows can carry the same handle after an import; the handle is what
       // the link uses, so a duplicate would be two cards going to one page.
       if (candidate.handle && takenHandles.has(candidate.handle)) return false
-      takenIds.add(candidate.id)
-      if (candidate.handle) takenHandles.add(candidate.handle)
+      if (candidate.handle && seenInRing.has(candidate.handle)) return false
+      seenInRing.add(candidate.id)
+      if (candidate.handle) seenInRing.add(candidate.handle)
       return true
     })
 
@@ -235,7 +265,11 @@ export const selectSimilar = (
       return (a.id || "").localeCompare(b.id || "")
     })
 
-    picked.push(...eligible.slice(0, max - picked.length))
+    for (const candidate of eligible.slice(0, max - picked.length)) {
+      picked.push(candidate)
+      takenIds.add(candidate.id)
+      if (candidate.handle) takenHandles.add(candidate.handle)
+    }
   }
 
   return picked

@@ -111,7 +111,9 @@ export const listProducts = async ({
       // to its own default of 50 rows. That is how the product page's
       // "Similar items" rail came to show 50 unrelated products.
       limit,
-      offset,
+      // An explicit offset still wins, so paginating by offset rather than by
+      // pageParam keeps working; otherwise it is derived from pageParam.
+      offset: queryParams?.offset ?? offset,
       fetchOptions: {
         headers: { ...(await getAuthHeaders()) },
         cache: 'force-cache',

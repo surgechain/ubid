@@ -117,9 +117,14 @@ describe("anchorCategoryId", () => {
   })
 
   it("names the category the ladder actually widened from", () => {
-    // The heading says "See more in X"; X must be the ring-0 category.
+    // The heading says "See more in X"; ring 0 must be exactly that category's
+    // subtree, not merely contain it. Asserting containment would pass even if
+    // ring 0 were the whole department.
     const ids = ["fashion", "retro"]
-    expect(categoryLadder(ids, byId)[0]).toContain(anchorCategoryId(ids, byId))
+    const anchor = anchorCategoryId(ids, byId) as string
+    expect(categoryLadder(ids, byId)[0].sort()).toEqual(
+      subtreeIds(anchor, byId).sort()
+    )
   })
 })
 
@@ -138,6 +143,38 @@ describe("categoryLadder", () => {
     // department, which is exactly the bug this rail replaces.
     const rings = categoryLadder(["fashion", "retro"], byId)
     expect(rings[1].sort()).toEqual(["hightop", "lowtop", "retro", "sneakers"].sort())
+  })
+
+  it("keeps ring 0 tight when the product also carries a department tag", () => {
+    // The regression. 25 of 180 live products are filed as [Fashion,
+    // Women's Fashion], so a leaf-plus-root filing is normal here. If ring 0
+    // were the raw ids, one department tag would put the whole department in
+    // the tightest ring and the rail would mix shoes with shirts again.
+    const rings = categoryLadder(["retro", "fashion"], byId)
+    expect(rings[0]).toEqual(["retro"])
+    expect(rings[0]).not.toContain("fashion")
+    expect(rings[0]).not.toContain("bags")
+  })
+
+  it("gives a product filed at a non-leaf node a ring of its own", () => {
+    // Filed at Sneakers, which holds no products directly. Ring 0 must still
+    // be the Sneakers subtree, not a jump straight to the Shoes subtree, or
+    // sandals and boots would rank level with other sneakers.
+    const rings = categoryLadder(["sneakers"], byId)
+    expect(rings[0].sort()).toEqual(
+      ["hightop", "lowtop", "retro", "sneakers"].sort()
+    )
+    expect(rings[1]).toContain("chelsea")
+  })
+
+  it("does not drop a category from another tree", () => {
+    // Electronics is not in Retro's ancestor chain, so it can only appear if
+    // the ladder adds it deliberately. Dropping it would silently ignore a
+    // category the product says it belongs to.
+    const rings = categoryLadder(["retro", "electronics"], byId)
+    expect(rings[0]).toEqual(["retro"])
+    expect(rings[1]).toEqual(["electronics"])
+    expect(rings[2]).toContain("sneakers")
   })
 
   it("produces a single ring for a root category", () => {
@@ -209,12 +246,32 @@ describe("scoreCandidate", () => {
     expect(scoreCandidate(base, sameCollection)).toBeGreaterThan(scoreCandidate(base, neither))
   })
 
-  it("does not reward two products for both lacking a type", () => {
+  it("does not reward two products for both lacking a type or collection", () => {
     // Null === null must not count as a match, or every untyped product in the
-    // catalogue would score as sharing a type with every other one.
-    const a = product("a", ["bags"], 10000, { typeId: null, collectionId: null })
-    expect(scoreCandidate(product("c", ["retro"], 10000), a)).toBe(
-      scoreCandidate(product("c", ["retro"], 10000), product("b", ["bags"], 10000))
+    // catalogue — which today is all 180 of them — would score as sharing a
+    // type with every other one, and the price term would stop deciding
+    // anything. Both sides are explicitly null here so the comparison is
+    // really exercised.
+    const untypedCurrent = product("current", ["retro"], 10000, {
+      typeId: null,
+      collectionId: null,
+    })
+    const bothNull = product("a", ["bags"], 10000, {
+      typeId: null,
+      collectionId: null,
+    })
+    const typedDifferently = product("b", ["bags"], 10000, {
+      typeId: "shoe",
+      collectionId: "aw26",
+    })
+
+    expect(scoreCandidate(untypedCurrent, bothNull)).toBe(
+      scoreCandidate(untypedCurrent, typedDifferently)
+    )
+    // And a shared non-null type still beats it, so the term is not inert.
+    const typedCurrent = { ...untypedCurrent, typeId: "shoe" }
+    expect(scoreCandidate(typedCurrent, typedDifferently)).toBeGreaterThan(
+      scoreCandidate(typedCurrent, bothNull)
     )
   })
 })
