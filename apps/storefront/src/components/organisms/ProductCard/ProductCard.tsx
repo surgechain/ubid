@@ -11,9 +11,17 @@ import { Product } from "@/types/product"
 export const ProductCard = ({
   product,
   className,
+  /**
+   * Whether this card's image is worth preloading. Defaults to true, which is
+   * how every existing caller behaves, so nothing else on the site changes.
+   * Rails that sit below the fold — "Similar items" — pass false so a dozen
+   * extra images do not compete with the hero image for bandwidth.
+   */
+  imagePriority = true,
 }: {
   product: HttpTypes.StoreProduct | Product,
   className?: string
+  imagePriority?: boolean
 }) => {
   if (!product) {
     return null
@@ -42,8 +50,9 @@ export const ProductCard = ({
           <div className="overflow-hidden rounded-sm w-full h-full flex justify-center align-center ">
             {product.thumbnail ? (
               <Image
-                priority
-                fetchPriority="high"
+                priority={imagePriority}
+                loading={imagePriority ? "eager" : "lazy"}
+                fetchPriority={imagePriority ? "high" : "auto"}
                 src={decodeURIComponent(product.thumbnail)}
                 alt={`${productName} image`}
                 width={100}
@@ -54,8 +63,9 @@ export const ProductCard = ({
               />
             ) : (
               <Image
-                priority
-                fetchPriority="high"
+                priority={imagePriority}
+                loading={imagePriority ? "eager" : "lazy"}
+                fetchPriority={imagePriority ? "high" : "auto"}
                 src="/images/placeholder.svg"
                 alt={`${productName} image placeholder`}
                 width={100}

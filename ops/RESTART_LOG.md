@@ -11,3 +11,4 @@ RESTART mercur-storefront — 2026-12-26 04:46 UTC — reason: demo wheel visual
 RESTART mercur-storefront — 2026-12-26 04:51 UTC — reason: spin button pulsed its size and was never a stable click target; pulse the glow instead. Storefront only.
 RESTART mercur-storefront — 2026-12-26 04:55 UTC — reason: two buttons labelled No thanks did different things; vertical centring. Storefront only.
 RESTART mercur-storefront — 2026-12-26 05:17 UTC — reason: remove the inline wheel card from the home page, add the ?wheel override, widen the SIMULATED banner to ubid.surgechain.io. Storefront only.
+RESTART mercur-storefront — 2026-12-26 07:40 UTC — reason: Similar items relevance rail + product breadcrumb. Storefront only; no API, ledger, flag or migration change.

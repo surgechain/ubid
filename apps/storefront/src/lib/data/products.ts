@@ -2,6 +2,7 @@
 
 import { HttpTypes } from '@medusajs/types';
 
+import { resolveListWindow } from '@/lib/helpers/product-list-window';
 import { sortProducts } from '@/lib/helpers/sort-products';
 import { SortOptions } from '@/types/product';
 
@@ -86,9 +87,7 @@ export const listProducts = async ({
     throw new Error('Country code or region ID is required');
   }
 
-  const limit = queryParams?.limit || 12;
-  const _pageParam = Math.max(pageParam, 1);
-  const offset = (_pageParam - 1) * limit;
+  const { limit, offset } = resolveListWindow(queryParams?.limit, pageParam);
 
   const region = countryCode
     ? await getRegion(countryCode)
@@ -102,11 +101,17 @@ export const listProducts = async ({
     sdk.store.products.query({
       category_id,
       collection_id,
-      limit,
-      offset,
       region_id: region.id,
       fields: PRODUCT_LIST_FIELDS,
       ...queryParams,
+      // After the spread, deliberately. `limit` already honours
+      // `queryParams.limit`, but a caller that passes `limit: undefined`
+      // explicitly would otherwise spread that `undefined` over the computed
+      // default and send no limit at all — which makes the store API fall back
+      // to its own default of 50 rows. That is how the product page's
+      // "Similar items" rail came to show 50 unrelated products.
+      limit,
+      offset,
       fetchOptions: {
         headers: { ...(await getAuthHeaders()) },
         cache: 'force-cache',

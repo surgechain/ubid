@@ -206,3 +206,29 @@ Of the ten test failures resolved today, **six were faults in the TESTS, not the
 - **The demo popup's styling is its own, not the site's.** It renders white-on-dark with inline gradients rather than through uBid's component layer, because it is a dark immersive surface and the storefront has no dark tokens. Nothing else on the site looks like it, and nothing keeps it in step with the palette beyond `resolveToken`. It goes out with the wheel; do not treat it as a pattern to copy.
 - **The real welcome wheel now has no entry point on the storefront.** Its home-page band (`WheelTeaser`) and its "Free spin" nav link were removed so the demo popup is the only wheel a visitor can meet. The component and the `/ph/rewards/spin` page both still exist and still work, and `welcome_wheel` is still ON — but nothing links to them. When the demo preview is deleted, the real surface has to be given a way back in or it ships invisible.
 - **The SIMULATED banner now covers `ubid.surgechain.io` as well as the raw IP** (`UBID_SIMULATED_BANNER_HOSTS` in the storefront `.env`). It is an env var in an untracked file, so a fresh deployment on another host defaults back to the raw IP only and the domain would show demo data with no notice.
+
+## Catalogue data, found 2026-12-26 while building the Similar items rail
+
+- Category assignments in the seed are wrong in the accessories branch: "Bags"
+  holds 4 hats/wallets and no bags, "Headwear" holds 3 pouches/wallets and no
+  hats, "Wallets" holds 2 hats and 1 wallet. 9 of those 10 products are
+  mis-filed. The shoes branch is 15 right / 8 wrong. Recommendation relevance,
+  category pages and breadcrumbs are all only as good as this. Not touched: the
+  owner decides, and no row was edited.
+- 0 of 180 published products carry a tag, a product type or a collection, and
+  there is no brand field anywhere in the product payload. Category plus price
+  are the only relevance signals that exist today. "Same brand or style" cannot
+  be built until that data exists.
+- All 380 variants have manage_inventory = false, so nothing in the catalogue
+  can ever read as sold out. The rail's "skip what cannot be bought" filter is
+  implemented and tested but removes nothing today. There is no end/expiry
+  column on product, so "ended" has no meaning yet either.
+- "More from this seller" is not built. Products are master-catalogue rows and
+  are not owned by a seller; a seller's listings only exist as offers, and there
+  is no endpoint that lists a seller's distinct products. Deriving them means
+  pulling every offer row for the seller (229 offers to find 33 products for
+  Sole Society) on every product page view, and silently missing products once
+  a seller outgrows the page limit. Needs a decision, not a workaround.
+- components/sections/HomeProductSection and
+  components/organisms/HomeProductsCarousel now have no callers anywhere in the
+  storefront. Left in place rather than deleted as part of this change.
