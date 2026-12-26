@@ -21,27 +21,17 @@ import {
   type SearchFacets,
 } from "@/lib/data/products"
 import type { SortOptions } from "@/types/product"
+import { selectAttributeFilters } from "@/lib/helpers/attribute-filters"
 
 const EMPTY_FACETS: SearchFacets = { attributes: {} }
-
-// URL params that drive the listing itself rather than attribute filters.
-const RESERVED_PARAMS = new Set([
-  "query",
-  "page",
-  "sortBy",
-  "min_price",
-  "max_price",
-])
 
 export const SearchProductsListing = ({
   category_id,
   collection_id,
-  seller_id,
   locale = process.env.NEXT_PUBLIC_DEFAULT_REGION,
 }: {
   category_id?: string | string[]
   collection_id?: string
-  seller_id?: string
   locale?: string
 }) => {
   const searchParams = useSearchParams()
@@ -54,28 +44,47 @@ export const SearchProductsListing = ({
   const sortBy = (searchParams.get("sortBy") as SortOptions | null) || undefined
 
   const [facets, setFacets] = useState<SearchFacets>(EMPTY_FACETS)
+  // Which attributes exist is only known once the facets land. Filtering
+  // before then would drop a real filter out of a shared or bookmarked URL,
+  // so the product fetch waits for this.
+  const [facetsReady, setFacetsReady] = useState(false)
   const [products, setProducts] = useState<HttpTypes.StoreProduct[]>([])
   const [count, setCount] = useState(0)
+  // A failed search is not an empty department. Keeping them apart is the
+  // whole reason every category page used to read "0 listings".
+  const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
+    let active = true
     getSearchFacets()
-      .then(setFacets)
-      .catch(() => setFacets(EMPTY_FACETS))
+      .then((loaded) => {
+        if (active) setFacets(loaded)
+      })
+      .catch((cause: unknown) => {
+        console.error("[SearchProductsListing] facets failed to load:", cause)
+        if (active) setFacets(EMPTY_FACETS)
+      })
+      .finally(() => {
+        // Ready either way: a failed facet load must not stop the listing.
+        if (active) setFacetsReady(true)
+      })
+    return () => {
+      active = false
+    }
   }, [])
 
   const searchParamsKey = searchParams.toString()
-  const attributesKey = useMemo(() => {
-    const selected: Record<string, string[]> = {}
-    searchParams.forEach((raw, key) => {
-      if (RESERVED_PARAMS.has(key) || !raw) {
-        return
-      }
-      selected[key] = raw.split(",").filter(Boolean)
-    })
-    return JSON.stringify(selected)
+  const facetKeys = Object.keys(facets.attributes)
+  const facetKey = facetKeys.join(",")
+  const attributesKey = useMemo(
+    () =>
+      JSON.stringify(
+        selectAttributeFilters(new URLSearchParams(searchParamsKey), facetKeys)
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParamsKey])
+    [searchParamsKey, facetKey]
+  )
   const attributes = useMemo(
     () => JSON.parse(attributesKey) as Record<string, string[]>,
     [attributesKey]
@@ -83,7 +92,7 @@ export const SearchProductsListing = ({
 
   useEffect(() => {
     async function fetchProducts() {
-      if (!locale) return
+      if (!locale || !facetsReady) return
 
       try {
         setIsLoading(true)
@@ -92,7 +101,6 @@ export const SearchProductsListing = ({
           countryCode: locale,
           category_id,
           collection_id,
-          seller_id,
           attributes,
           page,
           limit: PRODUCT_LIMIT,
@@ -101,9 +109,14 @@ export const SearchProductsListing = ({
 
         setProducts(result.products)
         setCount(result.count)
-      } catch (error) {
+        setError(result.error ?? null)
+      } catch (cause) {
+        const message =
+          cause instanceof Error ? cause.message : "Product search failed."
+        console.error("[SearchProductsListing] search failed:", message)
         setProducts([])
         setCount(0)
+        setError(message)
       } finally {
         setIsLoading(false)
       }
@@ -111,7 +124,7 @@ export const SearchProductsListing = ({
 
     fetchProducts()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locale, categoryKey, collection_id, seller_id, query, page, sortBy, attributesKey])
+  }, [locale, facetsReady, categoryKey, collection_id, query, page, sortBy, attributesKey])
 
   if (isLoading && products.length === 0) return <ProductListingSkeleton />
 
@@ -120,10 +133,12 @@ export const SearchProductsListing = ({
   return (
     <div className="min-h-[70vh]">
       <div className="flex justify-between w-full items-center">
-        <div className="my-4 label-md">{`${count} listings`}</div>
+        <div className="my-4 label-md">
+          {error ? "Listings unavailable" : `${count} listings`}
+        </div>
       </div>
       <div className="hidden md:block">
-        <ProductListingActiveFilters />
+        <ProductListingActiveFilters known={facetKeys} />
       </div>
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <aside className="md:col-span-1">
@@ -132,9 +147,30 @@ export const SearchProductsListing = ({
         <div className="md:col-span-3 w-full flex flex-col">
           {isLoading && <ProductListingLoadingView />}
 
-          {!isLoading && !products.length && <ProductListingNoResultsView />}
+          {!isLoading && error && (
+            <div
+              role="alert"
+              className="rounded-sm border border-red-600 bg-red-50 p-4"
+              data-testid="product-listing-error"
+            >
+              <p className="label-md font-bold text-red-600">
+                We could not load these listings.
+              </p>
+              <p className="label-md mt-1">
+                This is a fault on our side, not an empty category. Please try
+                again shortly.
+              </p>
+              <p className="mt-2 text-sm text-gray-500" data-testid="product-listing-error-detail">
+                {error}
+              </p>
+            </div>
+          )}
 
-          {!isLoading && products.length > 0 && (
+          {!isLoading && !error && !products.length && (
+            <ProductListingNoResultsView />
+          )}
+
+          {!isLoading && !error && products.length > 0 && (
             <ProductListingProductsView products={products} />
           )}
 

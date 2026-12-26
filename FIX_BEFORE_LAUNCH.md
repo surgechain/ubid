@@ -223,7 +223,8 @@ Of the ten test failures resolved today, **six were faults in the TESTS, not the
   can ever read as sold out. The rail's "skip what cannot be bought" filter is
   implemented and tested but removes nothing today. There is no end/expiry
   column on product, so "ended" has no meaning yet either.
-- "More from this seller" is not built. Products are master-catalogue rows and
+- PARKED by the owner on 2026-12-26: "More from this seller" is not built and
+  is not scheduled. Products are master-catalogue rows and
   are not owned by a seller; a seller's listings only exist as offers, and there
   is no endpoint that lists a seller's distinct products. Deriving them means
   pulling every offer row for the seller (229 offers to find 33 products for
@@ -233,27 +234,29 @@ Of the ten test failures resolved today, **six were faults in the TESTS, not the
   components/organisms/HomeProductsCarousel now have no callers anywhere in the
   storefront. Left in place rather than deleted as part of this change.
 
-## Every category page shows "0 listings" (pre-existing, found 2026-12-26)
+## Any tracking parameter emptied every category page (fixed 2026-12-26)
 
-Browsing by category is dead for real visitors. /ph/categories/fashion says
-"0 listings" though the catalogue holds 75 products in that subtree, and the
-same is true for the other departments.
+/categories/fashion showed 75 listings; /categories/fashion?utm_source=facebook,
+?fbclid=..., ?gclid=... and ?ref=newsletter each showed 0. Every ad click,
+shared link and newsletter link carries a parameter like one of those, so the
+department looked empty to exactly the visitors a campaign had just paid for.
 
-Cause: lib/data/products.ts searchProducts() forwards its optional filters even
-when they are undefined, and the SDK serialises them into the query string. The
-store API rejects seller_id outright:
+Cause: the listing treated EVERY unrecognised query parameter as a product
+attribute filter. Nothing in the catalogue has an attribute called `fbclid`, so
+the filter matched nothing. Fixed by filtering URL parameters against the
+attribute handles the store actually publishes, and by showing filter chips
+only for those, so arriving from an ad no longer renders "Utm_source: facebook"
+as a filter the shopper appears to have chosen.
 
-  with    &seller_id=  -> 400 Invalid request: Unrecognized fields: 'seller_id'
-  without &seller_id=  -> 200, count 25
+CORRECTION to the earlier entry here: this was first reported as "every
+category page shows 0 listings, caused by searchProducts sending seller_id".
+That was wrong on both counts. Category pages were never broken for ordinary
+visitors; the 0 was produced by the `?wheel=0` parameter used in the test
+harness itself, which the listing turned into an attribute filter. The store
+API does reject `seller_id`, but the storefront was never sending it.
 
-searchProducts then swallows that 400 in a .catch that returns
-{ products: [], count: 0 }, so the page renders "0 listings" and nothing is
-logged. An empty catch is why this has stayed invisible.
+Still worth keeping from that work: `seller_id` was removed from searchProducts
+(no caller ever set it and the API does not accept it), empty filter values are
+no longer sent, and a failed search now logs and renders a visible error
+instead of an empty grid that is indistinguishable from an empty department.
 
-Bots take a different branch (ProductListing, server-rendered) and do see
-products, so crawlers and humans see different pages.
-
-Not fixed here: it is a shared search path well outside the product-page
-ticket, and it needs the owner's go-ahead. It matters now because the new
-product breadcrumb and the "See more in <category>" link both lead straight
-into these empty pages.

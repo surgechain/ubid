@@ -9,7 +9,7 @@ import useFilters from '@/hooks/useFilters';
 import { CloseIcon } from '@/icons';
 import { cn } from '@/lib/utils';
 
-export const ProductSidebar = () => {
+export const ProductSidebar = ({ known = [] }: { known?: string[] }) => {
   const [filterModal, setFilterModal] = useState(false);
   const { clearAllFilters } = useFilters('');
 
@@ -40,7 +40,7 @@ export const ProductSidebar = () => {
               </div>
             </div>
             <div className="mb-4 px-2 md:mb-0">
-              <ProductListingActiveFilters />
+              <ProductListingActiveFilters known={known} />
             </div>
           </div>
         )}

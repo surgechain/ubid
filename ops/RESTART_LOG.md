@@ -13,3 +13,6 @@ RESTART mercur-storefront — 2026-12-26 04:55 UTC — reason: two buttons label
 RESTART mercur-storefront — 2026-12-26 05:17 UTC — reason: remove the inline wheel card from the home page, add the ?wheel override, widen the SIMULATED banner to ubid.surgechain.io. Storefront only.
 RESTART mercur-storefront — 2026-12-26 07:40 UTC — reason: Similar items relevance rail + product breadcrumb. Storefront only; no API, ledger, flag or migration change.
 RESTART mercur-storefront — 2026-12-26 08:01 UTC — reason: review fixes to Similar items (ring 0 = anchor subtree, per-ring fetch). Storefront only.
+RESTART mercur-storefront — 2026-12-26 08:29 UTC — reason: category pages returned 0 listings; drop unsupported seller_id, omit empty filters, surface search errors. Storefront only.
+RESTART mercur-storefront — 2026-12-26 08:36 UTC — reason: unknown URL params (utm/fbclid/gclid) were treated as attribute filters and emptied every category page. Storefront only.
+RESTART mercur-storefront — 2026-12-26 08:43 UTC — reason: filter chips restricted to real facets. Storefront only.

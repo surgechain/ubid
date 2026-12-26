@@ -2,6 +2,7 @@
 
 import { HttpTypes } from '@medusajs/types';
 
+import { buildSearchFilters } from '@/lib/helpers/search-filters';
 import { resolveListWindow } from '@/lib/helpers/product-list-window';
 import { sortProducts } from '@/lib/helpers/sort-products';
 import { SortOptions } from '@/types/product';
@@ -215,7 +216,6 @@ export const searchProducts = async ({
   regionId,
   category_id,
   collection_id,
-  seller_id,
   attributes,
   page = 1,
   limit = 12,
@@ -226,7 +226,6 @@ export const searchProducts = async ({
   regionId?: string;
   category_id?: string | string[];
   collection_id?: string | string[];
-  seller_id?: string | string[];
   attributes?: Record<string, string | string[]>;
   page?: number;
   limit?: number;
@@ -235,11 +234,18 @@ export const searchProducts = async ({
   products: HttpTypes.StoreProduct[];
   count: number;
   nextPage: number | null;
+  /** Set when the request failed. The caller must show this, not an empty grid. */
+  error?: string;
 }> => {
   const region = countryCode ? await getRegion(countryCode) : { id: regionId };
 
   if (!region?.id) {
-    return { products: [], count: 0, nextPage: null };
+    return {
+      products: [],
+      count: 0,
+      nextPage: null,
+      error: 'No region is configured for this storefront.',
+    };
   }
 
   const offset = Math.max(page - 1, 0) * limit;
@@ -248,25 +254,36 @@ export const searchProducts = async ({
   const hasAttributeFilters =
     attributes && Object.keys(attributes).length > 0;
 
-  const { products, count } = await (sdk.store.products.query({
-    q: query || undefined,
-    region_id: region.id,
-    category_id,
-    collection_id,
-    seller_id,
-    attributes: hasAttributeFilters ? attributes : undefined,
-    order,
-    limit,
-    offset,
-    fields: PRODUCT_LIST_FIELDS,
-    fetchOptions: { headers: { ...(await getAuthHeaders()) }, cache: 'no-cache' },
-  } as never) as unknown as Promise<{
-    products: HttpTypes.StoreProduct[];
-    count: number;
-  }>).catch(() => ({
-    products: [] as HttpTypes.StoreProduct[],
-    count: 0,
-  }));
+  const { products, count, error } = await (
+    sdk.store.products.query({
+      ...buildSearchFilters({ query, category_id, collection_id }),
+      region_id: region.id,
+      attributes: hasAttributeFilters ? attributes : undefined,
+      order,
+      limit,
+      offset,
+      fields: PRODUCT_LIST_FIELDS,
+      fetchOptions: {
+        headers: { ...(await getAuthHeaders()) },
+        cache: 'no-cache',
+      },
+    } as never) as unknown as Promise<{
+      products: HttpTypes.StoreProduct[];
+      count: number;
+      error?: string;
+    }>
+  ).catch((cause: unknown) => {
+    // Never swallow this. A rejected request used to return an empty list,
+    // so every category page rendered "0 listings" with nothing logged and
+    // no way to tell an empty department from a broken one.
+    const message = cause instanceof Error ? cause.message : String(cause);
+    console.error('[searchProducts] product search failed:', message);
+    return {
+      products: [] as HttpTypes.StoreProduct[],
+      count: 0,
+      error: message || 'Product search failed.',
+    };
+  });
 
   const ordered =
     sortBy === 'price_asc' || sortBy === 'price_desc'
@@ -275,5 +292,5 @@ export const searchProducts = async ({
 
   const nextPage = count > offset + limit ? page + 1 : null;
 
-  return { products: ordered, count, nextPage };
+  return { products: ordered, count, nextPage, ...(error ? { error } : {}) };
 };
