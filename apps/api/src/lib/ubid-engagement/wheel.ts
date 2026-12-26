@@ -342,6 +342,33 @@ const settleSpin = async (
 }
 
 /**
+ * Pay a spin that was recorded but never credited, and report what the ledger
+ * holds afterwards.
+ *
+ * The spin INSERT and the grant are separate statements with no transaction
+ * around them, so a failure between them leaves a won prize unpaid. There is
+ * no reconciliation job, and the retry inside the POST path is unreachable in
+ * practice: once a spin exists the storefront never offers the button again,
+ * because it is gated on `can_spin`. Without this, an unpaid spin stays unpaid
+ * for good and nobody finds out.
+ *
+ * So the repair runs where the customer actually goes — the page that shows
+ * them the prize. It is a write on a read path, deliberately and narrowly:
+ *
+ *   - it can only pay a spin that is already recorded; it never creates one,
+ *   - paying twice is impossible, because `grant` keys on `spin:<id>` and the
+ *     UNIQUE index refuses the second,
+ *   - a prize that pays nothing is left alone, so a missing ledger row is
+ *     never mistaken for a debt.
+ *
+ * Returns the ledger amount, or null when nothing was or should be credited.
+ */
+export const settleRecordedSpin = async (
+  knex: SqlRunner,
+  args: { customer_id: string; spin_id: string; prize: Prize }
+): Promise<number | null> => settleSpin(knex, args)
+
+/**
  * What the ledger granted for a spin, by the key the grant was written under.
  * The ONE source for any amount shown to a buyer. `null` is "no entry", which
  * is distinct from "an entry of zero" — the ledger refuses zero rows outright.

@@ -408,9 +408,12 @@ export const FLAG_BACKING: readonly FlagBacking[] = [
       "ubid_engagement_ledger_entry",
     ],
     assertion: {
-      name: "welcome_wheel odds total exactly 1,000,000 ppm",
+      name: "welcome_wheel odds total exactly 1,000,000 ppm and every prize is deliverable",
       sql: `SELECT count(*)::int AS prizes,
-                   COALESCE(sum(weight_ppm), 0)::bigint AS total_ppm
+                   COALESCE(sum(weight_ppm), 0)::bigint AS total_ppm,
+                   count(*) FILTER (WHERE prize_type = 'COUPON')::int AS undeliverable,
+                   string_agg(label, ', ') FILTER (WHERE prize_type = 'COUPON')
+                     AS undeliverable_labels
               FROM ubid_engagement_prize
              WHERE wheel_key = '${WELCOME_WHEEL_KEY}'`,
       verdict: (row) => {
@@ -428,6 +431,19 @@ export const FLAG_BACKING: readonly FlagBacking[] = [
             `${ODDS_TOTAL_PPM.toLocaleString("en-US")} — the percentages the ` +
             `"how it works" table shows a buyer do not add up to the chances the ` +
             `resolver rolls against`
+          )
+        }
+        // Odds are checked first on purpose: a table that does not add up is a
+        // lie told to every reader, while an undeliverable prize shuts the
+        // wheel before anyone can be paid in fiction.
+        const undeliverable = Number(row.undeliverable ?? 0)
+        if (undeliverable > 0) {
+          return (
+            `${undeliverable} COUPON prize${undeliverable === 1 ? "" : "s"} on the ` +
+            `wheel (${row.undeliverable_labels}) — nothing on the spin path issues ` +
+            `a coupon code, so the wheel refuses to publish and NO shopper can ` +
+            `spin it. The odds add up, which is why this reads as healthy ` +
+            `everywhere else; only the API log says the wheel is dark`
           )
         }
         return null

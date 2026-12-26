@@ -378,6 +378,46 @@ describe("the live pass", () => {
     expect(backing?.assertion?.verdict({ prizes: 4, total_ppm: 1_000_000 })).toBeNull()
   })
 
+  it("fails welcome_wheel when a prize nothing can deliver is on the wheel", async () => {
+    // The gap this closes: the odds can total exactly 1,000,000 while the
+    // wheel is shut to every shopper, because a COUPON prize makes it
+    // unpublishable and the route answers "closed". Reporting that as green
+    // meant the one automated check over this feature said all was well while
+    // nobody could use it, and only a line in a log file said why.
+    const verdict = backingFor("welcome_wheel")?.assertion?.verdict
+    expect(verdict).toBeDefined()
+
+    const shut = verdict?.({
+      prizes: 5,
+      total_ppm: 1_000_000,
+      undeliverable: 1,
+      undeliverable_labels: "20% off your next order",
+    })
+    expect(shut).toContain("20% off your next order")
+    expect(shut).toContain("COUPON")
+
+    // A sound wheel still passes.
+    expect(
+      verdict?.({
+        prizes: 4,
+        total_ppm: 1_000_000,
+        undeliverable: 0,
+        undeliverable_labels: null,
+      })
+    ).toBeNull()
+
+    // Odds still outrank it: a wheel that is both unbalanced and undeliverable
+    // reports the arithmetic, which is the fault that makes the table a lie.
+    expect(
+      verdict?.({
+        prizes: 5,
+        total_ppm: 999_999,
+        undeliverable: 1,
+        undeliverable_labels: "20% off",
+      })
+    ).toContain("999,999")
+  })
+
   it("fails missions when an enabled mission has no counting query", async () => {
     const verdict = backingFor("missions")?.assertion?.verdict
     expect(verdict?.({ keys: "browse_5,invent_a_number" })).toContain("invent_a_number")

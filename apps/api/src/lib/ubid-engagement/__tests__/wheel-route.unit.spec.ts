@@ -114,17 +114,62 @@ const certainCredit = async (credit_minor: number) => {
   }
 }
 
-/** Add a COUPON prize to the live wheel, odds still totalling 100%. */
+/**
+ * A spin that was recorded but never paid.
+ *
+ * This is the state the system lands in when the spin INSERT commits and the
+ * ledger grant then throws: the two are separate statements with no
+ * transaction around them. It is written straight to the table because there
+ * is no way to make the real grant fail on demand, and the row it produces is
+ * byte-identical to the one that failure leaves behind.
+ */
+const orphanSpin = async (customer_id: string, prize_id = "pz_win") => {
+  const { rows: prize } = await client.query(
+    "SELECT * FROM ubid_engagement_prize WHERE id = $1",
+    [prize_id]
+  )
+  const spin_id = `ubspin_orphan_${customer_id}`
+  await client.query(
+    `INSERT INTO ubid_engagement_spin
+       (id, customer_id, wheel_key, period_key, prize_id, roll_ppm, odds_snapshot)
+     VALUES ($1,$2,'welcome','welcome',$3,0,CAST($4 AS jsonb))`,
+    [spin_id, customer_id, prize_id, JSON.stringify([prize[0]])]
+  )
+  return spin_id
+}
+
+/**
+ * Add a COUPON prize to the live wheel, odds still totalling 100%.
+ *
+ * The 100,000 ppm it needs is taken from whichever prize currently carries the
+ * most weight, rather than from a hardcoded row. `certainCredit` deletes
+ * `pz_none` to make an outcome certain, so a fixture that always rebalanced
+ * against that row could not be used after it and would trip the deferred
+ * odds-total trigger at COMMIT. Composing the two is exactly what the
+ * past-winner case needs.
+ */
+const COUPON_PPM = 100000
+
 const armCouponPrize = async () => {
   await client.query("BEGIN")
   try {
+    const { rows } = await client.query(
+      `SELECT id, weight_ppm FROM ubid_engagement_prize
+        WHERE wheel_key = 'welcome'
+        ORDER BY weight_ppm DESC LIMIT 1`
+    )
+    if (!rows.length || Number(rows[0].weight_ppm) <= COUPON_PPM) {
+      throw new Error("no prize heavy enough to fund the coupon's weight")
+    }
     await client.query(
-      "UPDATE ubid_engagement_prize SET weight_ppm = 500000 WHERE id = 'pz_none'"
+      "UPDATE ubid_engagement_prize SET weight_ppm = weight_ppm - $1 WHERE id = $2",
+      [COUPON_PPM, rows[0].id]
     )
     await client.query(
       `INSERT INTO ubid_engagement_prize
          (id, wheel_key, label, weight_ppm, prize_type, promotion_code)
-       VALUES ('pz_cpn','welcome','20% off your next order',100000,'COUPON','WELCOME20')`
+       VALUES ('pz_cpn','welcome','20% off your next order',$1,'COUPON','WELCOME20')`,
+      [COUPON_PPM]
     )
     await client.query("COMMIT")
   } catch (e) {
@@ -405,8 +450,14 @@ describe("credited_minor is the ledger's amount, not the prize table's", () => {
    *
    * The ledger is append-only by trigger, so this state is built directly
    * rather than by deleting a grant.
+   *
+   * This test used to assert that GET reported `credited_minor: null` and left
+   * the debt standing, with POST as the only repair. That was honest but it
+   * never paid anyone: the storefront hides the Spin button once a spin
+   * exists, so the POST repair was unreachable. GET now settles the debt, and
+   * what matters is that it pays the LEDGER's amount, exactly once.
    */
-  it("reports nothing credited, then repairs it on the next spin", async () => {
+  it("pays the orphan from the ledger on sight, and only once", async () => {
     await certainCredit(500)
     await client.query(
       `INSERT INTO ubid_engagement_spin
@@ -427,25 +478,79 @@ describe("credited_minor is the ledger's amount, not the prize table's", () => {
       ]
     )
 
-    const before = await call(GET, "cus_heal")
-    expect(before.body.can_spin).toBe(false)
-    expect(before.body.spin.spin_id).toBe("ubspin_orphan")
-    // Honest: no ledger row, so no credit is claimed.
-    expect(before.body.spin.credited_minor).toBeNull()
     expect(await ledgerFor("cus_heal")).toHaveLength(0)
 
-    const healed = await call(POST, "cus_heal")
-    expect(healed.body.replayed).toBe(true)
-    expect(healed.body.credited_minor).toBe(500)
+    const healed = await call(GET, "cus_heal")
+    expect(healed.body.can_spin).toBe(false)
+    expect(healed.body.spin.spin_id).toBe("ubspin_orphan")
+    // Paid, and the amount is the ledger's — which is the point of this block.
+    expect(healed.body.spin.credited_minor).toBe(500)
 
     const entries = await ledgerFor("cus_heal")
     expect(entries).toHaveLength(1)
     expect(entries[0].amount_minor).toBe(500)
     expect(entries[0].idempotency_key).toBe("spin:ubspin_orphan")
 
-    // And the repair is idempotent — a third request pays nothing further.
-    await call(POST, "cus_heal")
+    // Idempotent across both surfaces: neither another read nor a POST pays
+    // a second time.
+    await call(GET, "cus_heal")
+    const again = await call(POST, "cus_heal")
+    expect(again.body.replayed).toBe(true)
+    expect(again.body.credited_minor).toBe(500)
     expect(await ledgerFor("cus_heal")).toHaveLength(1)
+  })
+})
+
+/**
+ * A spin that was recorded but never paid must get paid.
+ *
+ * The spin INSERT and the ledger grant are separate statements, so a crash
+ * between them leaves a customer holding a won prize with no credit. There is
+ * no reconciliation job. The repair therefore has to happen on a path the
+ * customer actually reaches — and the only path that used to attempt it was
+ * POST, which the storefront never calls again once a spin exists, because the
+ * Spin button is gated on `can_spin` being true.
+ */
+describe("a spin recorded but never paid", () => {
+  it("is repaid the next time the customer looks at the wheel", async () => {
+    await certainCredit(5000)
+    const spin_id = await orphanSpin("cus_orphan")
+    expect(await ledgerFor("cus_orphan")).toHaveLength(0)
+
+    const { status, body } = await call(GET, "cus_orphan")
+
+    expect(status).toBe(200)
+    expect(body.spin).not.toBeNull()
+    expect(body.spin.spin_id).toBe(spin_id)
+    // The money actually moved.
+    expect(body.spin.credited_minor).toBe(5000)
+    const paid = await ledgerFor("cus_orphan")
+    expect(paid).toHaveLength(1)
+    expect(Number(paid[0].amount_minor)).toBe(5000)
+  })
+
+  it("pays exactly once however many times the page is opened", async () => {
+    await certainCredit(5000)
+    await orphanSpin("cus_orphan_twice")
+
+    await call(GET, "cus_orphan_twice")
+    await call(GET, "cus_orphan_twice")
+    const { body } = await call(GET, "cus_orphan_twice")
+
+    expect(body.spin.credited_minor).toBe(5000)
+    // Idempotency is the UNIQUE key on spin:<id>, not a flag this route keeps.
+    expect(await ledgerFor("cus_orphan_twice")).toHaveLength(1)
+  })
+
+  it("does not invent credit for a prize that pays nothing", async () => {
+    // A NOTHING spin has no ledger row by design. The repair must not treat
+    // the absence of a row as a debt and pay one.
+    const spin_id = await orphanSpin("cus_orphan_none", "pz_none")
+    const { body } = await call(GET, "cus_orphan_none")
+
+    expect(body.spin.spin_id).toBe(spin_id)
+    expect(body.spin.credited_minor).toBeNull()
+    expect(await ledgerFor("cus_orphan_none")).toHaveLength(0)
   })
 })
 
@@ -477,6 +582,59 @@ describe("a wheel holding a prize nothing can deliver", () => {
     // The buyer sees a quiet surface; the operator sees the reason.
     expect(logged.join("\n")).toContain("COUPON")
     expect(logged.join("\n")).toContain("20% off your next order")
+  })
+
+  /**
+   * The refusal must not reach backwards.
+   *
+   * An undeliverable prize is a reason to stop DRAWING the wheel. It is not a
+   * reason to deny a customer the spin they already took or the credit already
+   * sitting in the ledger under their name. Returning `spin: null` here told a
+   * past winner their prize did not exist, on the strength of a prize row they
+   * never saw, and the money was real.
+   */
+  it("still shows a past winner the spin and credit they already hold", async () => {
+    await certainCredit(5000)
+    const won = await call(POST, "cus_past_winner")
+    expect(won.status).toBe(200)
+    const paid = await ledgerFor("cus_past_winner")
+    expect(paid).toHaveLength(1)
+
+    await armCouponPrize()
+    const { status, body } = await call(GET, "cus_past_winner")
+
+    expect(status).toBe(200)
+    // The wheel itself is shut: no odds table, no new spin.
+    expect(body.enabled).toBe(false)
+    expect(body.odds).toEqual([])
+    expect(body.can_spin).toBe(false)
+    // But the record of what they won is still theirs to see.
+    expect(body.signed_in).toBe(true)
+    expect(body.spin).not.toBeNull()
+    expect(body.spin.credited_minor).toBe(5000)
+    expect(body.spin.spin_id).toBeTruthy()
+  })
+
+  it("reports no spin for a signed-in customer who never took one", async () => {
+    // The companion case: `spin: null` must still mean "you have not spun",
+    // not "we are hiding it", or the field stops meaning anything.
+    await armCouponPrize()
+    const { status, body } = await call(GET, "cus_never_spun")
+
+    expect(status).toBe(200)
+    expect(body.enabled).toBe(false)
+    expect(body.signed_in).toBe(true)
+    expect(body.spin).toBeNull()
+  })
+
+  it("reports nothing for an anonymous reader", async () => {
+    await armCouponPrize()
+    const { status, body } = await call(GET, null)
+
+    expect(status).toBe(200)
+    expect(body.enabled).toBe(false)
+    expect(body.signed_in).toBe(false)
+    expect(body.spin).toBeNull()
   })
 
   it("is not spun — POST 409s, naming the undeliverable prize", async () => {

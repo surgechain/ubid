@@ -10,6 +10,7 @@ import {
   oddsFor,
   prizesFor,
   assertWheelUsable,
+  settleRecordedSpin,
   spinFor,
 } from "../../../../lib/ubid-engagement/wheel"
 import type { SqlRunner } from "../../../../lib/ubid-engagement/types"
@@ -46,14 +47,50 @@ export const WELCOME_WHEEL_KEY = "welcome"
 const customerOf = (req: AuthenticatedMedusaRequest): string | null =>
   req.auth_context?.actor_id ?? null
 
-/** The shape the storefront's `WheelState` is written against. */
-const closed = (signed_in: boolean) => ({
+/**
+ * How a spin already taken is reported. One definition, used by both the open
+ * and the shut surface, so a customer's record cannot be described two ways.
+ */
+const spinPayload = (spun: Awaited<ReturnType<typeof spinFor>>) =>
+  spun
+    ? {
+        spin_id: spun.spin_id,
+        // Definitionally true on this route: GET never takes a spin, so a
+        // spin reported here is always one already taken.
+        replayed: true,
+        // From the ledger. The prize's own credit_minor below is what the
+        // prize was WORTH when it was won; this is what was actually paid.
+        credited_minor: spun.credited_minor,
+        prize: {
+          label: spun.prize.label,
+          prize_type: spun.prize.prize_type,
+          credit_minor: spun.prize.credit_minor,
+          currency_code: spun.prize.currency_code,
+          promotion_code: spun.prize.promotion_code,
+        },
+      }
+    : null
+
+/**
+ * The shape the storefront's `WheelState` is written against, for a wheel that
+ * is off or cannot be published.
+ *
+ * `spin` is still filled in. A shut wheel means "you cannot spin", never "the
+ * spin you already took did not happen": that credit is in the ledger under
+ * the customer's name, and an operator arming a bad prize row must not erase
+ * a past winner's record of what they won. The odds table is withheld, because
+ * publishing odds the resolver would not honour is the thing being prevented.
+ */
+const closed = (
+  signed_in: boolean,
+  spun: Awaited<ReturnType<typeof spinFor>> = null
+) => ({
   enabled: false,
   server_now: new Date().toISOString(),
   wheel_key: WELCOME_WHEEL_KEY,
   odds: [],
   can_spin: false,
-  spin: null,
+  spin: spinPayload(spun),
   signed_in,
 })
 
@@ -91,7 +128,12 @@ export const GET = async (
           e instanceof Error ? e.message : String(e)
         }`
       )
-    return res.json(closed(signed_in))
+    // Shut, but not amnesiac: a signed-in customer still gets the spin and the
+    // credit already recorded against their account.
+    const spun = customer_id
+      ? await spinFor(knex, customer_id, WELCOME_WHEEL_KEY, WELCOME_WHEEL_KEY)
+      : null
+    return res.json(closed(signed_in, spun))
   }
 
   if (!customer_id) {
@@ -108,12 +150,38 @@ export const GET = async (
     })
   }
 
-  const spun = await spinFor(
+  let spun = await spinFor(
     knex,
     customer_id,
     WELCOME_WHEEL_KEY,
     WELCOME_WHEEL_KEY
   )
+
+  // A spin on record with nothing credited against it is an unpaid win: the
+  // spin committed and the grant did not. Settle it here, because this is the
+  // only page the customer comes back to and there is no job that would ever
+  // catch it. `settleRecordedSpin` pays at most once and leaves a
+  // nothing-prize alone.
+  if (spun && spun.credited_minor === null) {
+    try {
+      const credited_minor = await settleRecordedSpin(knex, {
+        customer_id,
+        spin_id: spun.spin_id,
+        prize: spun.prize,
+      })
+      spun = { ...spun, credited_minor }
+    } catch (e) {
+      // Never let a repair break the page. The buyer still sees their spin,
+      // still sees no credit claimed, and the operator sees why.
+      req.scope
+        .resolve<Logger>(ContainerRegistrationKeys.LOGGER)
+        .warn(
+          `${WELCOME_WHEEL_KEY} could not settle unpaid spin ${spun.spin_id}: ${
+            e instanceof Error ? e.message : String(e)
+          }`
+        )
+    }
+  }
 
   res.json({
     enabled: true,
@@ -122,23 +190,6 @@ export const GET = async (
     odds,
     can_spin: !spun,
     signed_in: true,
-    spin: spun
-      ? {
-          spin_id: spun.spin_id,
-          // Definitionally true on this route: GET never takes a spin, so a
-          // spin reported here is always one already taken.
-          replayed: true,
-          // From the ledger. The prize's own credit_minor below is what the
-          // prize was WORTH when it was won; this is what was actually paid.
-          credited_minor: spun.credited_minor,
-          prize: {
-            label: spun.prize.label,
-            prize_type: spun.prize.prize_type,
-            credit_minor: spun.prize.credit_minor,
-            currency_code: spun.prize.currency_code,
-            promotion_code: spun.prize.promotion_code,
-          },
-        }
-      : null,
+    spin: spinPayload(spun),
   })
 }

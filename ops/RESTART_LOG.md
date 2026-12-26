@@ -16,3 +16,12 @@ RESTART mercur-storefront — 2026-12-26 08:01 UTC — reason: review fixes to S
 RESTART mercur-storefront — 2026-12-26 08:29 UTC — reason: category pages returned 0 listings; drop unsupported seller_id, omit empty filters, surface search errors. Storefront only.
 RESTART mercur-storefront — 2026-12-26 08:36 UTC — reason: unknown URL params (utm/fbclid/gclid) were treated as attribute filters and emptied every category page. Storefront only.
 RESTART mercur-storefront — 2026-12-26 08:43 UTC — reason: filter chips restricted to real facets. Storefront only.
+RESTART mercur-api — 2026-12-26 09:44 UTC — ANNOUNCED AND OWNER-APPROVED (one restart for the wheel fixes).
+  Contents: (1) a shut wheel no longer hides a past winner's recorded spin and credit;
+            (2) a spin recorded but never paid is now settled on the read path, because the
+                POST repair was unreachable once the Spin button is hidden;
+            (3) the honesty check now fails when an undeliverable COUPON prize is on the wheel.
+  Scope: apps/api/src/api/store/ubid/wheel/**, lib/ubid-engagement/wheel.ts,
+         lib/ubid-honesty/acknowledged.ts. Nothing in checkout, orders or payouts.
+  Pre-restart: spins=0, ledger=4, welcome_wheel=true, COUPON prizes=0.
+  Rollback: git checkout d99cfd66 -- apps/api/src/api/store/ubid/wheel apps/api/src/lib/ubid-engagement/wheel.ts apps/api/src/lib/ubid-honesty/acknowledged.ts  && sudo systemctl restart mercur-api
