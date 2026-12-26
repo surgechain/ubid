@@ -260,3 +260,21 @@ Still worth keeping from that work: `seller_id` was removed from searchProducts
 no longer sent, and a failed search now logs and renders a visible error
 instead of an empty grid that is indistinguishable from an empty department.
 
+
+## Carrier isolation tests failing (pre-existing, found 2026-12-26)
+
+Two tests in the carrier-isolation suite fail on the current branch:
+
+  carrier isolation — J&T first, not J&T only
+    > no carrier-specific token appears in shared marketplace code
+    > the composition root is the ONLY non-adapter file allowed to name a carrier
+
+They name `apps/api/src/lib/ubid-intake/cli.ts` and
+`apps/api/src/lib/ubid-intake/origins.ts`. Both got their `J&T` references in
+commit 43da6429 (2026-12-25, the F-30/F-31 intake work). The rule they enforce
+is that only the composition root may name a carrier, so that a second carrier
+can be added without editing shared code. Either the two files move their
+carrier knowledge into an adapter, or the rule is amended deliberately — not
+left red.
+
+Full unit run on 2026-12-26: 1921 of 1923 pass; these are the 2.
