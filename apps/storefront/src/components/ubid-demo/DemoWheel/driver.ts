@@ -18,6 +18,8 @@
  *    Loaded with a dynamic import so it is fetched only when the popup opens.
  */
 
+import { assertCanvasColor } from "./tokens"
+
 export interface DemoWheelSlice {
   label: string
   /** Face colour, already resolved to a CSS colour string. */
@@ -46,15 +48,29 @@ export interface DemoWheelDriverOptions {
   lineColor: string
   /** Called as the pointer crosses into a new slice, for the tick/flick. */
   onSliceChange?: (sliceIndex: number) => void
-  /** Skip the animation entirely and settle immediately. */
+  /**
+   * Shorten the turn rather than remove it.
+   *
+   * ⚠️ REDUCED MOTION IS NOT NO MOTION. Settling instantly made the wheel
+   * useless: the first owner test on a machine with animations switched off saw
+   * the result card and never saw a wheel turn at all. A spin that is the point
+   * of the surface still happens; it is short, and the pointer's per-slice flick
+   * is dropped (that is the part that actually flickers).
+   */
   reducedMotion: boolean
 }
 
 /** Milliseconds the wheel turns for. Long enough to read as weight, not a stall. */
 export const SPIN_DURATION_MS = 4200
 
+/** The shortened turn for a visitor who asked for less motion. */
+export const SPIN_DURATION_REDUCED_MS = 1100
+
 /** Whole turns before it begins to settle. */
 export const SPIN_REVOLUTIONS = 5
+
+/** One turn is enough to read as a spin without being a ride. */
+export const SPIN_REVOLUTIONS_REDUCED = 1
 
 /**
  * Fast off the mark, then a long heavy settle.
@@ -77,29 +93,37 @@ export const createSpinWheelDriver = async (
   const wheel = new Wheel(container, {
     items: options.slices.map((slice) => ({
       label: slice.label,
-      backgroundColor: slice.background,
-      labelColor: slice.foreground,
+      // ⛔ Every colour is checked here. `ctx.fillStyle` ignores a value it
+      // cannot parse instead of throwing, so an unresolved `var(--token)` would
+      // paint the whole wheel black and look like a render failure.
+      backgroundColor: assertCanvasColor(slice.background),
+      labelColor: assertCanvasColor(slice.foreground),
     })),
     // ⛔ No dragging. An interactive wheel can be flung by the visitor, which
     // would stop it wherever physics left it rather than on the drawn slice.
     isInteractive: false,
     pointerAngle: 0,
-    borderColor: options.borderColor,
-    borderWidth: 2,
-    lineColor: options.lineColor,
-    lineWidth: 1,
+    borderColor: assertCanvasColor(options.borderColor),
+    borderWidth: 3,
+    lineColor: assertCanvasColor(options.lineColor),
+    lineWidth: 1.5,
     itemLabelFont: "Instrument Sans, system-ui, sans-serif",
-    itemLabelFontSizeMax: 13,
+    itemLabelFontSizeMax: 15,
     itemLabelAlign: "right",
-    itemLabelRadius: 0.93,
-    itemLabelRadiusMax: 0.2,
+    itemLabelRadius: 0.95,
+    itemLabelRadiusMax: 0.18,
     itemLabelRotation: 0,
-    itemLabelBaselineOffset: -0.07,
-    radius: 0.92,
+    itemLabelBaselineOffset: -0.06,
+    radius: 0.98,
     onCurrentIndexChange: (event: { currentIndex: number }) => {
       options.onSliceChange?.(event.currentIndex)
     },
-    onRest: () => {
+    onRest: (event: { currentIndex: number }) => {
+      // 🔎 Where it actually stopped, recorded next to where it was told to
+      // stop. "Lands exactly on the drawn slice" is the whole claim of this
+      // wheel, and an automated check can compare these two attributes instead
+      // of anyone squinting at a screenshot.
+      container.dataset.restSlice = String(event.currentIndex)
       const resolve = resolveRest
       resolveRest = null
       resolve?.()
@@ -109,22 +133,14 @@ export const createSpinWheelDriver = async (
   return {
     spinTo: (sliceIndex: number) =>
       new Promise<void>((resolve) => {
-        if (options.reducedMotion) {
-          // Land without turning. `rotation` is in degrees from twelve o'clock;
-          // the slice centres are evenly spaced because the slices are equal.
-          const sweep = 360 / options.slices.length
-          wheel.rotation = -(sliceIndex * sweep + sweep / 2)
-          options.onSliceChange?.(sliceIndex)
-          resolve()
-          return
-        }
-
+        container.dataset.targetSlice = String(sliceIndex)
+        delete container.dataset.restSlice
         resolveRest = resolve
         wheel.spinToItem(
           sliceIndex,
-          SPIN_DURATION_MS,
+          options.reducedMotion ? SPIN_DURATION_REDUCED_MS : SPIN_DURATION_MS,
           true, // spinToCenter: stop at the slice's centre, never a random angle in it
-          SPIN_REVOLUTIONS,
+          options.reducedMotion ? SPIN_REVOLUTIONS_REDUCED : SPIN_REVOLUTIONS,
           1,
           easeOutHeavy
         )

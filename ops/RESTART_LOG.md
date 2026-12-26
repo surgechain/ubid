@@ -1,1 +1,7 @@
 RESTART mercur-storefront — 2026-12-26 01:27 UTC — reason: load UBID_WELCOME_WHEEL_DEMO_PREVIEW=true (owner: put the demo wheel on the ubid domain). No build, no API restart.
+RESTART mercur-storefront — 2026-12-26 03:38 UTC — reason: stage 1 of the demo wheel polish (popup + spin-wheel engine, commit 739e2d76). Storefront only; mercur-api untouched.
+RESTART mercur-storefront — 2026-12-26 03:56 UTC — reason: fix the demo wheel's invisible canvas (CSS vars unreadable by canvas) and reduced-motion no-spin; wider popup. Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:01 UTC — reason: demo wheel canvas measured 7x6px (percentage height against aspect-ratio); fixed pixel box. Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:04 UTC — reason: demo wheel canvas still 0px high (tilt wrapper had auto height). Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:09 UTC — reason: edge lights were stacked at the centre (percentage translate), pointer reattached to the rim, landing instrumentation. Storefront only.
+RESTART mercur-storefront — 2026-12-26 04:13 UTC — reason: keep the static 3D tilt under prefers-reduced-motion. Storefront only.

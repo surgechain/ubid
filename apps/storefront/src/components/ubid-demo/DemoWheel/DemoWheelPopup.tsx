@@ -137,7 +137,7 @@ export const DemoWheelPopup = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="ubid-demo-wheel-popup-title"
-        className="relative z-10 w-full max-w-[420px] overflow-hidden rounded-sm bg-primary shadow-lg"
+        className="relative z-10 w-full max-w-[420px] overflow-hidden rounded-sm bg-primary shadow-lg md:max-w-[760px]"
       >
         <div className="flex items-start justify-between gap-4 border-b px-4 py-3">
           <div>

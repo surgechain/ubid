@@ -14,6 +14,7 @@ import {
   sliceIndexForPrize,
   type DemoPrize,
 } from "./odds"
+import { resolveToken } from "./tokens"
 import { Wheel3d, type Wheel3dHandle } from "./Wheel3d"
 
 /**
@@ -41,26 +42,56 @@ import { Wheel3d, type Wheel3dHandle } from "./Wheel3d"
 
 type Stage = "idle" | "spinning" | "result"
 
-/** uBid's own palette, from the site's tokens. One tone per prize: two prizes
- *  that pay the same must never be coloured differently, and two that pay
- *  differently must never share a tone. */
-const SLICE_STYLE: { background: string; foreground: string }[] = [
-  { background: "rgb(var(--brand-50))", foreground: "rgb(var(--brand-900))" },
-  { background: "rgb(var(--accent-300))", foreground: "rgb(var(--accent-900))" },
-  { background: "rgb(var(--accent-500))", foreground: "rgb(var(--neutral-0))" },
-  { background: "rgb(var(--brand-600))", foreground: "rgb(var(--neutral-0))" },
+/**
+ * uBid's own palette, as token names plus a literal fallback.
+ *
+ * ⛔ RESOLVED AT RUNTIME, NEVER PASSED AS `var(...)`. The canvas cannot read CSS
+ * custom properties and ignores them without complaint, which painted every
+ * slice black in stage 1. `resolveToken` reads the computed value from :root;
+ * `assertCanvasColor` in the driver refuses anything still unresolved.
+ *
+ * One tone per prize: two prizes that pay the same must never be coloured
+ * differently, and two that pay differently must never share a tone.
+ */
+const SLICE_TOKENS: {
+  background: [string, string]
+  foreground: [string, string]
+}[] = [
+  {
+    background: ["--brand-50", "rgb(222, 237, 255)"],
+    foreground: ["--brand-900", "rgb(1, 18, 74)"],
+  },
+  {
+    background: ["--accent-300", "rgb(255, 160, 71)"],
+    foreground: ["--accent-900", "rgb(74, 36, 0)"],
+  },
+  {
+    background: ["--accent-500", "rgb(229, 114, 0)"],
+    foreground: ["--neutral-0", "rgb(255, 255, 255)"],
+  },
+  {
+    background: ["--brand-600", "rgb(0, 92, 209)"],
+    foreground: ["--neutral-0", "rgb(255, 255, 255)"],
+  },
 ]
 
-/** Short labels for the face. The full label is always shown in the odds list
- *  and on the result, so the face never has to carry the whole sentence. */
-const FACE_LABEL = ["—", "₱5", "₱20", "₱50"]
+/** What each slice says on the face. The full label is always in the odds list
+ *  and on the result, so the face carries the short form. */
+const FACE_LABEL = ["No prize", "₱5", "₱20", "₱50"]
 
+/**
+ * Built inside the engine's own effect, never during render: `resolveToken`
+ * needs a document, and a client component is rendered on the server first.
+ */
 const buildSlices = (): DemoWheelSlice[] =>
-  DEMO_SLICES.map((prizeIndex) => ({
-    label: FACE_LABEL[prizeIndex],
-    background: SLICE_STYLE[prizeIndex].background,
-    foreground: SLICE_STYLE[prizeIndex].foreground,
-  }))
+  DEMO_SLICES.map((prizeIndex) => {
+    const tone = SLICE_TOKENS[prizeIndex]
+    return {
+      label: FACE_LABEL[prizeIndex],
+      background: resolveToken(...tone.background),
+      foreground: resolveToken(...tone.foreground),
+    }
+  })
 
 const Odds = ({ prizes }: { prizes: DemoPrize[] }) => (
   <div className="mt-4" data-testid="demo-wheel-odds">
@@ -84,7 +115,6 @@ export const DemoWheel = () => {
   const [reduced, setReduced] = useState(false)
   const [engineReady, setEngineReady] = useState(false)
   const handleRef = useRef<Wheel3dHandle | null>(null)
-  const slicesRef = useRef<DemoWheelSlice[]>(buildSlices())
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -128,14 +158,17 @@ export const DemoWheel = () => {
   }, [stage])
 
   return (
-    <div className="flex flex-col items-center" data-testid="demo-wheel">
+    <div
+      className="flex flex-col items-center gap-5 md:flex-row md:items-center md:gap-7"
+      data-testid="demo-wheel"
+    >
       <Wheel3d
-        slices={slicesRef.current}
+        buildSlices={buildSlices}
         reducedMotion={reduced}
         onReady={onReady}
       />
 
-      <div className="mt-5 w-full">
+      <div className="mt-5 w-full md:mt-0 md:min-w-0 md:flex-1">
         {stage === "idle" ? (
           <>
             <Button
