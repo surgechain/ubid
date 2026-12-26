@@ -5,7 +5,12 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/atoms"
 import { CloseIcon } from "@/icons"
 
-import { POPUP_STORAGE_KEY, manilaDay, shouldOpen } from "./popup-gate"
+import {
+  POPUP_STORAGE_KEY,
+  manilaDay,
+  overrideFrom,
+  shouldOpen,
+} from "./popup-gate"
 
 /**
  * The demo wheel's popup shell: dialog chrome only, no wheel.
@@ -39,7 +44,9 @@ export const DemoWheelPopup = ({
     // Record the day only once it has actually been seen, not when the timer is
     // armed: a visitor who leaves before it opens has not been shown it.
     try {
-      window.localStorage.setItem(POPUP_STORAGE_KEY, manilaDay(Date.now()))
+      if (overrideFrom(window.location.search) !== "force") {
+        window.localStorage.setItem(POPUP_STORAGE_KEY, manilaDay(Date.now()))
+      }
     } catch {
       // A browser with storage blocked still gets the popup; it will simply see
       // it again tomorrow. Failing to remember is not a reason to fail to show.
@@ -57,7 +64,9 @@ export const DemoWheelPopup = ({
       stored = null
     }
 
-    if (!shouldOpen(Date.now(), stored)) {
+    const override = overrideFrom(window.location.search)
+
+    if (!shouldOpen(Date.now(), stored, override)) {
       return
     }
 

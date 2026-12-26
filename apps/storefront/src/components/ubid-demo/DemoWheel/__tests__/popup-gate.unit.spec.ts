@@ -1,4 +1,9 @@
-import { manilaDay, shouldOpen, POPUP_STORAGE_KEY } from "../popup-gate"
+import {
+  manilaDay,
+  overrideFrom,
+  shouldOpen,
+  POPUP_STORAGE_KEY,
+} from "../popup-gate"
 
 const at = (iso: string) => Date.parse(iso)
 
@@ -37,5 +42,29 @@ describe("demo popup: once per browser per day", () => {
 
   it("keys storage under a name that cannot collide with Medusa's own keys", () => {
     expect(POPUP_STORAGE_KEY.startsWith("ubid.")).toBe(true)
+  })
+})
+
+describe("the ?wheel URL override", () => {
+  it("forces the popup open even when the browser was shown it today", () => {
+    const now = at("2026-12-26T01:00:00Z")
+    expect(shouldOpen(now, manilaDay(now))).toBe(false)
+    expect(shouldOpen(now, manilaDay(now), overrideFrom("?wheel=1"))).toBe(true)
+  })
+
+  it("keeps it shut on demand, whatever is stored", () => {
+    const now = at("2026-12-26T01:00:00Z")
+    expect(shouldOpen(now, null)).toBe(true)
+    expect(shouldOpen(now, null, overrideFrom("?wheel=0"))).toBe(false)
+  })
+
+  it("ignores anything else, so a stray query cannot change the behaviour", () => {
+    for (const search of ["", "?wheel=", "?wheel=yes", "?q=wheel", "?wheel=true"]) {
+      expect(overrideFrom(search)).toBeNull()
+    }
+  })
+
+  it("reads the override from among other parameters", () => {
+    expect(overrideFrom("?utm_source=x&wheel=1&page=2")).toBe("force")
   })
 })
