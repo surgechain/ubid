@@ -232,3 +232,28 @@ Of the ten test failures resolved today, **six were faults in the TESTS, not the
 - components/sections/HomeProductSection and
   components/organisms/HomeProductsCarousel now have no callers anywhere in the
   storefront. Left in place rather than deleted as part of this change.
+
+## Every category page shows "0 listings" (pre-existing, found 2026-12-26)
+
+Browsing by category is dead for real visitors. /ph/categories/fashion says
+"0 listings" though the catalogue holds 75 products in that subtree, and the
+same is true for the other departments.
+
+Cause: lib/data/products.ts searchProducts() forwards its optional filters even
+when they are undefined, and the SDK serialises them into the query string. The
+store API rejects seller_id outright:
+
+  with    &seller_id=  -> 400 Invalid request: Unrecognized fields: 'seller_id'
+  without &seller_id=  -> 200, count 25
+
+searchProducts then swallows that 400 in a .catch that returns
+{ products: [], count: 0 }, so the page renders "0 listings" and nothing is
+logged. An empty catch is why this has stayed invisible.
+
+Bots take a different branch (ProductListing, server-rendered) and do see
+products, so crawlers and humans see different pages.
+
+Not fixed here: it is a shared search path well outside the product-page
+ticket, and it needs the owner's go-ahead. It matters now because the new
+product breadcrumb and the "See more in <category>" link both lead straight
+into these empty pages.
