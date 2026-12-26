@@ -25,3 +25,5 @@ RESTART mercur-api — 2026-12-26 09:44 UTC — ANNOUNCED AND OWNER-APPROVED (on
          lib/ubid-honesty/acknowledged.ts. Nothing in checkout, orders or payouts.
   Pre-restart: spins=0, ledger=4, welcome_wheel=true, COUPON prizes=0.
   Rollback: git checkout d99cfd66 -- apps/api/src/api/store/ubid/wheel apps/api/src/lib/ubid-engagement/wheel.ts apps/api/src/lib/ubid-honesty/acknowledged.ts  && sudo systemctl restart mercur-api
+RESTART mercur-storefront — 2026-12-26 09:55 UTC — reason: serve apps/storefront/public/seed/ (66 product images pulled off cdn.jsdelivr.net/gh/mercurjs). Next maps public/ at boot, so new files need a restart. Storefront only; no API, ledger, flag or migration change.
+RESTART mercur-storefront — 2026-12-26 09:58 UTC — reason: clear the stale Next data cache after repointing 50 products off cdn.jsdelivr.net/gh/mercurjs onto local /seed images. Storefront only.

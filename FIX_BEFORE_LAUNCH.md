@@ -278,3 +278,22 @@ carrier knowledge into an adapter, or the rule is amended deliberately — not
 left red.
 
 Full unit run on 2026-12-26: 1921 of 1923 pass; these are the 2.
+
+## The storefront is an open image proxy (found 2026-12-26)
+
+`apps/storefront/next.config.ts` ends its `images.remotePatterns` with
+`{ protocol: 'https', hostname: '**' }` — any HTTPS host at all. Every other
+entry in the list is dead weight beneath it. That means
+`/_next/image?url=https://anything/...` will make this server fetch, resize and
+re-serve an arbitrary remote image, on your bandwidth and CPU, under your
+domain.
+
+Not changed here: tightening it needs a decision about which hosts the site
+must keep supporting. Today the catalogue needs none — all 196 product images
+and all 180 thumbnails are local. The only remote images left are seller
+avatars on `api.dicebear.com` and seller banners on `picsum.photos`
+(5 sellers each), which are themselves worth replacing before launch:
+picsum.photos serves random stock photography, so a store's banner is
+different on every cache miss.
+
+Also note `dangerouslyAllowSVG: true` on the same config block.
